@@ -134,7 +134,7 @@ try {
  # https feed (GitHub Releases): assets are flat, mirrored into a local cache and then fully verified.
  $remoteRoot=Join-Path $fixture 'remote';$null=New-Item -ItemType Directory -Path $remoteRoot
  $net=New-Release $remoteRoot '9.0.0' 'remote9' 'net' @('Start-dashboard.ps1','Core\Net.psm1')
- $mock='function script:Invoke-WebRequest {param($Uri,$OutFile,[switch]$UseBasicParsing,$TimeoutSec,$ErrorAction)'+"`n"+'$leaf=[IO.Path]::GetFileName($Uri); $file=if($leaf -eq ''latest.json''){Join-Path '''+$remoteRoot+''' ''latest.json''}else{Get-ChildItem -LiteralPath '''+$remoteRoot+''' -Recurse -File -Filter $leaf | Select-Object -First 1 -ExpandProperty FullName}'+"`n"+'if(-not $file){throw "404 $Uri"}; Copy-Item -LiteralPath $file -Destination $OutFile -Force}'
+ $mock='function script:Invoke-SupportToolsHttpDownload {param($Url,$Destination,$MaxBytes)'+"`n"+'$leaf=[IO.Path]::GetFileName($Url); $file=if($leaf -eq ''latest.json''){Join-Path '''+$remoteRoot+''' ''latest.json''}else{Get-ChildItem -LiteralPath '''+$remoteRoot+''' -Recurse -File -Filter $leaf | Select-Object -First 1 -ExpandProperty FullName}'+"`n"+'if(-not $file){throw "404 $Url"}; Copy-Item -LiteralPath $file -Destination $Destination -Force}'
  & $module ([scriptblock]::Create($mock))
  $url='https://example.test/releases/latest/download'
  $available=Get-SupportToolsAvailableVersion -Source $url
@@ -147,7 +147,7 @@ try {
  [IO.File]::AppendAllText((Join-Path $net.Base 'files.json'),' ')
  $tampered=Sync-SupportToolsRemoteFeed -Url $url -CacheRoot (Join-Path $fixture 'cache2')
  Assert-Throws {Get-SupportToolsLatestRelease $tampered} 'A manifest changed after publishing must fail its checksum.'
- & $module {Remove-Item Function:\Invoke-WebRequest -ErrorAction SilentlyContinue}
+ & $module {Remove-Item Function:\Invoke-SupportToolsHttpDownload -ErrorAction SilentlyContinue}
  "PASS: $script:Count distribution assertions; full/delta updates, lifecycle lease, rollback, corruption, offline cache, traversal and https feed mirroring."
 }catch{ throw ("Distribution assertion $script:Count failed: $($_.Exception.Message)`r`n$($_.ScriptStackTrace)`r`nLast expected failure: $($script:LastFailure.Exception.Message)") }finally{
  & $module {Remove-Item Function:\Get-CimInstance,Function:\Copy-Item -ErrorAction SilentlyContinue}

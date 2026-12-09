@@ -66,16 +66,38 @@ function Get-SupportToolsRemoteBase {
     return ($Url.TrimEnd('/') -replace '/latest\.json$', '')
 }
 
+function Invoke-SupportToolsHttpDownload {
+    # Bounded download over TLS 1.2 with the system proxy and the signed-in user's proxy credentials.
+    # HttpWebRequest starts faster than Invoke-WebRequest and the size limit is enforced while streaming.
+    param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Destination, [long]$MaxBytes = 512MB)
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+    $request = [Net.HttpWebRequest]::Create($Url)
+    $request.Timeout = 30000; $request.ReadWriteTimeout = 30000; $request.UserAgent = 'SupportTools-Updater'
+    $request.Proxy = [Net.WebRequest]::GetSystemWebProxy()
+    if ($request.Proxy) { $request.Proxy.Credentials = [Net.CredentialCache]::DefaultCredentials }
+    $response = $request.GetResponse()
+    try {
+        $input = $response.GetResponseStream()
+        $output = [IO.File]::Create($Destination)
+        try {
+            $buffer = New-Object byte[] 81920; $total = 0L
+            while (($read = $input.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                $total += $read
+                if ($total -gt $MaxBytes) { throw 'A downloaded update file exceeds its size limit.' }
+                $output.Write($buffer, 0, $read)
+            }
+        }
+        finally { $output.Dispose(); $input.Dispose() }
+    }
+    catch { Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue; throw }
+    finally { $response.Dispose() }
+}
+
 function Read-SupportToolsRemoteBytes {
     # Small, bounded download over TLS 1.2 (GitHub Releases or any https feed).
     param([string]$Url, [string]$Destination, [long]$MaxBytes)
-    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
-    $previous = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
-    try { Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop | Out-Null }
-    finally { $ProgressPreference = $previous }
-    if ((Get-Item -LiteralPath $Destination).Length -gt $MaxBytes) { Remove-Item -LiteralPath $Destination -Force; throw 'A downloaded update file exceeds its size limit.' }
+    Invoke-SupportToolsHttpDownload -Url $Url -Destination $Destination -MaxBytes $MaxBytes
 }
-
 function Get-SupportToolsAvailableVersion {
     # Light check used by the dashboard: reads only latest.json (folder or https) and returns its version.
     param([Parameter(Mandatory)][string]$Source)
