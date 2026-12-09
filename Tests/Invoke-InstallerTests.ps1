@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 [CmdletBinding()]param()
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -23,10 +23,13 @@ try {
     $paths = @('Core\SupportTools.Distribution.psm1', 'Instalar.ps1', 'Desinstalar.ps1', 'Instalar.cmd', 'Start-dashboard.ps1', 'Launch-Dashboard.vbs', 'release.json')
     $files = @($paths | ForEach-Object { $full = Join-Path $package $_; [pscustomobject]@{ Path = $_; Hash = (Get-SupportToolsSha256 $full); Length = (Get-Item $full).Length } })
     [IO.File]::WriteAllText((Join-Path $package 'release-files.json'), ([pscustomobject]@{ Schema = 1; Version = '9.9.9'; Build = '9.9.9-test'; Files = $files } | ConvertTo-Json -Depth 6), [Text.Encoding]::UTF8)
+    Assert-Test (Test-SupportToolsManagedPath 'ADLockoutMonitor\Config\config.default.json') 'The monitor default configuration must ship with the release (the Console cannot start without it).'
+    $defaults = Get-Content -LiteralPath (Join-Path $root 'ADLockoutMonitor\Config\config.default.json') -Raw | ConvertFrom-Json
+    Assert-Test ([bool]$defaults.UnlockEnabled) 'Unlock must be enabled by default on every computer.'
     Assert-Test (Test-SupportToolsManagedPath 'Instalar.ps1' -and (Test-SupportToolsManagedPath 'Instalar.cmd') -and (Test-SupportToolsManagedPath 'Desinstalar.ps1')) 'The installer files must be part of the release.'
 
     $target = Join-Path $fixture 'installed'
-    $flags = @('-NoShortcuts', '-NoUninstallEntry', '-NoLaunch')
+    $flags = @('-NoShortcuts', '-NoUninstallEntry', '-NoLaunch', '-SkipPrerequisites')
     $result = Invoke-Script (Join-Path $package 'Instalar.ps1') (@('-Target', $target) + $flags)
     Assert-Test ($result.Exit -eq 0) ("Installation must succeed: " + $result.Output)
     foreach ($path in $paths + 'release-files.json') { Assert-Test (Test-Path -LiteralPath (Join-Path $target $path)) "Installed file missing: $path" }
@@ -65,6 +68,24 @@ try {
     Assert-Test ((Get-SupportToolsPayloadSource $install) -eq 'D:\payloads') 'PayloadSource must override the default.'
     [IO.File]::WriteAllText((Join-Path $install 'update-source.settings.json'), '{"Source":"D:\\feed"}')
     Assert-Test ((Get-SupportToolsPayloadSource $install) -eq 'D:\feed') 'A folder update source also serves the payloads.'
+    # Graph prerequisite: installs only what is missing, for the current user, and fails loudly when it stays missing.
+    Import-Module (Join-Path $root 'Core\SupportTools.Prerequisites.psm1') -Force
+    $prerequisites = Get-Module SupportTools.Prerequisites
+    & $prerequisites {
+        $script:Present = @()
+        $script:Calls = @()
+        function script:Get-Module { param([switch]$ListAvailable, $Name, $ErrorAction) if ($script:Present -contains $Name) { [pscustomobject]@{ Name = $Name } } }
+        function script:Get-PackageProvider { [pscustomobject]@{ Version = [version]'2.8.5.201' } }
+        function script:Install-Module { param($Name, $Scope, $Repository, [switch]$Force, [switch]$AllowClobber, $Confirm, $ErrorAction) $script:Calls += "$Name|$Scope"; $script:Present += $Name }
+    }
+    $installed = & $prerequisites { Install-SupportToolsGraphModules }
+    $calls = & $prerequisites { $script:Calls }
+    Assert-Test (@($installed).Count -eq 2 -and @($calls).Count -eq 2 -and (@($calls) -match '\|CurrentUser$').Count -eq 2) 'Missing Graph modules must be installed for the current user.'
+    $again = & $prerequisites { Install-SupportToolsGraphModules }
+    Assert-Test (@($again).Count -eq 0 -and @(& $prerequisites { $script:Calls }).Count -eq 2) 'Nothing may be installed when the modules are present.'
+    & $prerequisites { $script:Present = @(); function script:Install-Module { param($Name, $Scope, $Repository, [switch]$Force, [switch]$AllowClobber, $Confirm, $ErrorAction) } }
+    $failed = $false; try { & $prerequisites { Install-SupportToolsGraphModules } | Out-Null } catch { $failed = $_.Exception.Message -match 'Still missing' }
+    Assert-Test $failed 'A module that stays missing must be reported.'
     "PASS: $script:count installer assertions; verification, settings kept on reinstall, damaged package refused, safe targets, uninstall and payload source."
 }
 finally {

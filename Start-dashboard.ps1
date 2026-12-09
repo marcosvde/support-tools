@@ -32,6 +32,7 @@ Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Background.psm1') -
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.JumpServer.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Session.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Distribution.psm1') -ErrorAction Stop
+Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Prerequisites.psm1') -ErrorAction Stop
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.AdSession.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Graph.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.GraphAuthentication.psm1') -ErrorAction Stop
@@ -232,12 +233,47 @@ function Request-DashboardMicrosoftSignIn {
         $message = Get-SupportToolsErrorMessage -ErrorRecord $_
         Write-SupportToolsLog -Level Error -Message "Dashboard Microsoft sign-in failed: $message"
         $problem = if ($message -like 'Missing Microsoft Graph*') { $message } else { 'sign-in failed. See the status line.' }
+        if ($message -like 'Missing Microsoft Graph*') { $script:OfferGraphInstall = $true }
         $StatusText.Text = "Microsoft sign-in failed: $message"
     }
     finally {
         $MicrosoftButton.IsEnabled = $true
         Update-DashboardMicrosoft -Problem $problem
+        if ($script:OfferGraphInstall) { $script:OfferGraphInstall = $false; Start-DashboardGraphInstall }
     }
+}
+
+$script:OfferGraphInstall = $false
+$script:GraphInstallState = @{ Operation = $null }
+
+function Invoke-DashboardGraphInstallRead {
+    param($Request, $Progress)
+    $ErrorActionPreference = 'Stop'
+    Import-Module -Name $Request.ModulePath -Force -ErrorAction Stop
+    @(Install-SupportToolsGraphModules)
+}
+
+function Start-DashboardGraphInstall {
+    if ($script:GraphInstallState.Operation) { return }
+    $answer = [Windows.MessageBox]::Show($window, "The Microsoft Graph PowerShell module is not installed on this computer. It is needed for the Microsoft (Entra ID / Intune) sign-in and device lookups.`n`nInstall it now for your user only (about 100 MB from the PowerShell Gallery, no administrator rights)?", 'Microsoft Graph module', [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Question)
+    if ($answer -ne [Windows.MessageBoxResult]::Yes) { return }
+    $StatusText.Text = 'Installing the Microsoft Graph PowerShell module for your user (this can take a few minutes)...'
+    $DiagnosticsProgress.Visibility = [Windows.Visibility]::Visible
+    $request = @{ ModulePath = (Join-Path $Global:ToolRoot 'Core\SupportTools.Prerequisites.psm1') }
+    try {
+        $null = Start-SupportToolsBackgroundRead -Dispatcher $window.Dispatcher -State $script:GraphInstallState `
+            -Worker ${function:Invoke-DashboardGraphInstallRead} -Arguments @($request) `
+            -OnSuccess { param($Result, $Context) $StatusText.Text = 'Microsoft Graph module installed. Signing in...'; Request-DashboardMicrosoftSignIn } `
+            -OnError {
+                param($Failure, $Context)
+                $message = Get-SupportToolsErrorMessage -ErrorRecord $Failure
+                Write-SupportToolsLog -Level Error -Message "Graph module installation failed: $message"
+                $StatusText.Text = 'Microsoft Graph module installation failed.'
+                Show-Message ("The module could not be installed:`n$message`n`nCheck the internet/proxy access to the PowerShell Gallery, or install it manually: Install-Module Microsoft.Graph.Authentication, Microsoft.Graph.Identity.DirectoryManagement -Scope CurrentUser") 'Microsoft Graph module' 'Error'
+            } `
+            -OnFinished { param($Context) $DiagnosticsProgress.Visibility = [Windows.Visibility]::Collapsed }
+    }
+    catch { $DiagnosticsProgress.Visibility = [Windows.Visibility]::Collapsed; $StatusText.Text = "Could not start the installation: $($_.Exception.Message)" }
 }
 
 function Update-DashboardAdmin {
@@ -315,6 +351,39 @@ function Confirm-DashboardEnvironment {
     return $false
 }
 
+function Start-DashboardToolProcess {
+    # Starts a tool hidden. Its error output goes to a log file; when the tool ends within seconds with an error,
+    # the technician is told why (a hidden window that never appears gives no clue otherwise).
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$ToolKey, [Parameter(Mandatory)][string]$Label)
+    $logDirectory = Join-Path $env:LOCALAPPDATA 'EssilorLuxotticaSupportTools\logs'
+    $null = New-Item -ItemType Directory -Path $logDirectory -Force
+    Get-ChildItem -LiteralPath $logDirectory -Filter 'startup-*.err.txt' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-2) } | Remove-Item -Force -ErrorAction SilentlyContinue
+    $errorFile = Join-Path $logDirectory ('startup-{0}-{1}.err.txt' -f $ToolKey, (Get-Date -Format 'yyyyMMddHHmmss'))
+    $process = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden `
+        -ArgumentList @('-NoProfile', '-STA', '-File', "`"$Path`"") -RedirectStandardError $errorFile -PassThru
+    if ($process) {
+        $timer = New-Object System.Windows.Threading.DispatcherTimer
+        $timer.Interval = [TimeSpan]::FromSeconds(10)
+        $timer.Add_Tick({
+            $timer.Stop()
+            try {
+                if (-not $process.HasExited) { return }
+                $text = if (Test-Path -LiteralPath $errorFile) { [string](Get-Content -LiteralPath $errorFile -Raw -ErrorAction SilentlyContinue) } else { '' }
+                if ($process.ExitCode -ne 0 -or -not [string]::IsNullOrWhiteSpace($text)) {
+                    $detail = if ([string]::IsNullOrWhiteSpace($text)) { "Exit code $($process.ExitCode)." } else { $text.Trim() }
+                    if ($detail.Length -gt 900) { $detail = $detail.Substring(0, 900) + '...' }
+                    Write-SupportToolsLog -Level Error -Message "$Label closed right after opening: $detail"
+                    $StatusText.Text = "$Label did not start."
+                    Show-Message "$Label closed right after opening.`n`n$detail`n`nDetails: $errorFile" 'Tool did not start' 'Error'
+                }
+                elseif (Test-Path -LiteralPath $errorFile) { Remove-Item -LiteralPath $errorFile -Force -ErrorAction SilentlyContinue }
+            } catch { }
+        }.GetNewClosure())
+        $timer.Start()
+    }
+    return $process
+}
+
 function Invoke-Tool {
     param(
         [Parameter(Mandatory)][string]$RelativePath,
@@ -339,9 +408,8 @@ function Invoke-Tool {
             "-File", "`"$path`""
         )
 
-        $process = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden `
-            -ArgumentList $arguments `
-            -PassThru
+        $toolLabel = @($Global:Tools | Where-Object Key -eq $ToolKey | Select-Object -First 1 -ExpandProperty Label)[0]
+        $process = Start-DashboardToolProcess -Path $path -ToolKey $ToolKey -Label $(if ($toolLabel) { $toolLabel } else { $ToolKey })
 
         if ($process) {
             $Global:ChildPids.Add($process.Id)
@@ -375,7 +443,7 @@ function Invoke-IndependentConsole {
     if (-not (Confirm-DashboardEnvironment -ToolKey $ToolKey)) { return }
 
     try {
-        Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList @("-NoProfile", "-STA", "-File", "`"$path`"") | Out-Null
+        $null = Start-DashboardToolProcess -Path $path -ToolKey $ToolKey -Label 'AD Lockout Monitor Console'
         Set-LastOpenedTool -ToolKey $ToolKey
         $StatusText.Text = "Opened AD Lockout Monitor Console. It remains independent when the dashboard closes."
     }
@@ -1114,7 +1182,7 @@ function Start-DashboardUnlock {
     if ($script:DashboardUnlockState.Operation) { $StatusText.Text = 'Another unlock is still running.'; return }
     $config = $null
     try { $config = Get-Content -LiteralPath (Join-Path $script:LockoutRuntimeRoot 'config.json') -Raw | ConvertFrom-Json } catch { }
-    if (-not ($config -and $config.PSObject.Properties['UnlockEnabled'] -and [bool]$config.UnlockEnabled)) { $StatusText.Text = 'Unlock is disabled in the AD Lockout Monitor settings (UnlockEnabled).'; return }
+    if ($config -and $config.PSObject.Properties['UnlockEnabled'] -and -not [bool]$config.UnlockEnabled) { $StatusText.Text = 'Unlock is disabled in the AD Lockout Monitor settings (UnlockEnabled).'; return }
     $answer = [Windows.MessageBox]::Show($window, "Unlock the account '$Sam'?`n`nIt is unlocked with your AD2 (T2) or AD3 (T3) account, as in the Console, and recorded in the unlock audit log.", 'Unlock account', [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Question)
     if ($answer -ne [Windows.MessageBoxResult]::Yes) { return }
     $StatusText.Text = "Unlocking $Sam..."
@@ -1269,7 +1337,7 @@ $Global:ChildPids.Clear()
     $window.Close()
 })
 
-$window.Add_Closing({ Stop-SupportToolsBackgroundRead -State $script:DashboardReadState; if ($script:DashboardSearchState) { Stop-SupportToolsBackgroundRead -State $script:DashboardSearchState }; if ($script:UpdateCheckState) { Stop-SupportToolsBackgroundRead -State $script:UpdateCheckState }; if ($script:UpdateCheckTimer) { $script:UpdateCheckTimer.Stop() }; if ($script:LockoutTimer) { $script:LockoutTimer.Stop() }; if ($script:DashboardUnlockState) { Stop-SupportToolsBackgroundRead -State $script:DashboardUnlockState } })
+$window.Add_Closing({ Stop-SupportToolsBackgroundRead -State $script:DashboardReadState; if ($script:DashboardSearchState) { Stop-SupportToolsBackgroundRead -State $script:DashboardSearchState }; if ($script:UpdateCheckState) { Stop-SupportToolsBackgroundRead -State $script:UpdateCheckState }; if ($script:UpdateCheckTimer) { $script:UpdateCheckTimer.Stop() }; if ($script:LockoutTimer) { $script:LockoutTimer.Stop() }; if ($script:DashboardUnlockState) { Stop-SupportToolsBackgroundRead -State $script:DashboardUnlockState }; if ($script:GraphInstallState) { Stop-SupportToolsBackgroundRead -State $script:GraphInstallState } })
 $window.Add_Closed({
 $Global:ChildPids.Clear()
 })

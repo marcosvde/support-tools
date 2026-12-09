@@ -15,7 +15,8 @@ param(
     [string]$Target = (Join-Path $env:LOCALAPPDATA 'Programs\EssilorLuxotticaSupportTools'),
     [switch]$NoShortcuts,
     [switch]$NoUninstallEntry,
-    [switch]$NoLaunch
+    [switch]$NoLaunch,
+    [switch]$SkipPrerequisites
 )
 $ErrorActionPreference = 'Stop'
 $source = $PSScriptRoot
@@ -87,6 +88,24 @@ try {
         Set-ItemProperty -Path $key -Name NoModify -Value 1 -Type DWord
         Set-ItemProperty -Path $key -Name NoRepair -Value 1 -Type DWord
         Write-Step 'Registered in Apps & features (per user).'
+    }
+    if (-not $SkipPrerequisites) {
+        try {
+            Import-Module (Join-Path $Target 'Core\SupportTools.Prerequisites.psm1') -Force
+            $missing = @(Get-SupportToolsMissingGraphModules)
+            if ($missing.Count -gt 0) {
+                Write-Host ''
+                Write-Host 'The Microsoft Graph PowerShell module is not installed (needed for the Microsoft / Entra ID / Intune sign-in and lookups).'
+                $answer = Read-Host 'Install it now for your user (about 100 MB, no administrator needed)? [Y/n]'
+                if ($answer -notmatch '^(n|no)$') {
+                    Write-Step 'Installing the Microsoft Graph module (this can take a few minutes)...'
+                    $null = Install-SupportToolsGraphModules
+                    Write-Step 'Microsoft Graph module installed.'
+                }
+                else { Write-Step 'Skipped. The dashboard offers to install it when you use the Microsoft SIGN IN.' }
+            }
+        }
+        catch { Write-Host ('  Could not install the Microsoft Graph module: ' + $_.Exception.Message) -ForegroundColor Yellow; Write-Host '  The dashboard offers to try again at the Microsoft SIGN IN.' }
     }
     Write-Host ''
     Write-Host "Done. Version $($metadata.Version) is installed in:"
