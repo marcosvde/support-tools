@@ -42,6 +42,21 @@ function Get-SupportToolsSource {
         if (-not [IO.Path]::IsPathRooted($source)) { throw 'Update source must be an absolute folder path or an https:// address.' }
         return $source
     }
+    # A fresh installation follows the public GitHub release channel; SAVE SOURCE in the updater changes it.
+    'https://github.com/marcosvde/support-tools/releases/latest/download'
+}
+
+function Get-SupportToolsPayloadSource {
+    # Printer drivers and vendor installers are not part of the GitHub release: they are copied from a folder.
+    # Order: PayloadSource in update-source.settings.json, else the update source when it is a folder, else the company share.
+    param([string]$Root)
+    $settings = Join-Path $Root 'update-source.settings.json'
+    if (Test-Path -LiteralPath $settings) {
+        $data = Read-SupportToolsJson $settings
+        if ($data.PSObject.Properties['PayloadSource'] -and [IO.Path]::IsPathRooted([string]$data.PayloadSource)) { return [string]$data.PayloadSource }
+    }
+    $source = Get-SupportToolsSource $Root
+    if ($source -notmatch '^https://') { return $source }
     '\\ca.essilor.pvt\dep\it_operations\w11\SupportTools'
 }
 
@@ -109,7 +124,7 @@ function Test-SupportToolsManagedPath {
     param([string]$Path)
     $pathText = $Path.Replace('/', '\')
     if ($pathText -match '(^|\\)(Tests|Docs|output|tmp|\.git|\.codex|\.agents)(\\|$)' -or $pathText -match '(?i)(\.bak|\.settings\.|EntraLapsBrowserChoice|config\.json)') { return $false }
-    if ($pathText -in @('release.json','payload-manifest.json','Start-dashboard.ps1','Launch-Dashboard.vbs','Update-SupportTools.ps1','README.md','README_DashboardLauncher.txt','README_Updates.md')) { return $true }
+    if ($pathText -in @('release.json','payload-manifest.json','Start-dashboard.ps1','Launch-Dashboard.vbs','Update-SupportTools.ps1','README.md','README_DashboardLauncher.txt','README_Updates.md','Instalar.ps1','Instalar.cmd','Desinstalar.ps1')) { return $true }
     if ($pathText -in @('PrinterManagement\Data\PrinterCatalog.csv','PrinterManagement\Data\DriverCatalog.draft.json','PrinterManagement\Data\DriverCatalog.review.csv','EmployeePortal\Employee Portal.html','ScreenConnect\InstallerProvenance.json')) { return $true }
     if ($pathText -like 'Tools\*.ps1') { return $true }
     return ($pathText -match '^(Core|ADTools|ADLockoutMonitor|EmployeePortal|GlobalProtect|LAPSLookup|Labzilla|NetworkDrives|PrinterManagement|RemoveApps|ScreenConnect)\\' -and $pathText -notmatch '\\(Data|teraterm|APPS)\\' -and [IO.Path]::GetExtension($pathText) -in @('.ps1','.psm1','.cs','.txt'))
@@ -404,7 +419,7 @@ function Get-SupportToolsPayload {
             }
         }
         if (-not (Test-Path -LiteralPath $archive) -or (Get-SupportToolsSha256 $archive) -ine $package.Hash) {
-            $source = Get-SupportToolsSource $Root
+            $source = Get-SupportToolsPayloadSource $Root
             $null = New-Item -ItemType Directory -Path (Split-Path $archive) -Force
             $partial = $archive + '.' + [guid]::NewGuid().ToString('N') + '.partial'
             try {
@@ -471,4 +486,4 @@ function Assert-SupportToolsPayloadFiles {
     }
 }
 
-Export-ModuleMember -Function Get-SupportToolsAvailableVersion,Sync-SupportToolsRemoteFeed,Resolve-SupportToolsContainedPath,Get-SupportToolsSha256,Read-SupportToolsJson,Get-SupportToolsSource,Test-SupportToolsManagedPath,Test-SupportToolsFileManifest,Assert-SupportToolsFiles,Expand-SupportToolsVerifiedArchive,Open-SupportToolsInstallationLease,Get-SupportToolsLatestRelease,Invoke-SupportToolsApplicationUpdate,Get-SupportToolsPayload,Restore-SupportToolsUpdate
+Export-ModuleMember -Function Get-SupportToolsAvailableVersion,Sync-SupportToolsRemoteFeed,Resolve-SupportToolsContainedPath,Get-SupportToolsSha256,Read-SupportToolsJson,Get-SupportToolsSource,Get-SupportToolsPayloadSource,Test-SupportToolsManagedPath,Test-SupportToolsFileManifest,Assert-SupportToolsFiles,Expand-SupportToolsVerifiedArchive,Open-SupportToolsInstallationLease,Get-SupportToolsLatestRelease,Invoke-SupportToolsApplicationUpdate,Get-SupportToolsPayload,Restore-SupportToolsUpdate

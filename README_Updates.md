@@ -10,7 +10,7 @@ The first identified release is 1.0.0. The version strip on every main window sh
 4. CHECK FOR UPDATES reads the feed, then INSTALL UPDATE verifies the package, backs up managed files, applies it and verifies the result. Reopen the dashboard after success.
 5. In Printer Management, select an approved printer and install as before. The preparation worker obtains the selected driver if absent. DOWNLOAD / COPY ZIP obtains only the selected ZIP for ScreenConnect Files. The ZIP retains its package-folder wrapper for the generated endpoint command.
 
-The default feed is `\\ca.essilor.pvt\dep\it_operations\w11\SupportTools`. SAVE SOURCE in the updater changes it for this installation. The application does not write to the company share.
+A fresh installation follows the GitHub release channel (`https://github.com/marcosvde/support-tools/releases/latest/download`). SAVE SOURCE in the updater changes it for this installation (for example back to the company share `\\ca.essilor.pvt\dep\it_operations\w11\SupportTools`). The application does not write to the company share. Printer drivers and vendor installers are never part of the GitHub release: they are copied from the update source when it is a folder, otherwise from the company share, or from `PayloadSource` in `update-source.settings.json`.
 
 Downloaded drivers remain under the existing fixed `CorePackages\Printer Drivers` and `CorePackages\Printer Driver Zips` paths. This preserves independent catalog and path validation by the elevated local installer. A verified extracted driver works offline. Each driver archive and every extracted file are bound to hashes in the application's payload manifest. A changed driver cache is refused; preserve/review that folder before replacing it. A recorded previous official cache can be upgraded automatically to a newer pinned driver, preserving the old folder under `CorePackages\Driver Cache History`. Drivers are not downloaded by the elevated helper.
 
@@ -67,3 +67,13 @@ The update source can also be an `https://` address instead of a shared folder, 
 - The release carries the application files only (about 0.4 MB). Printer drivers and vendor installers keep coming from the company feed.
 - Publish with the **Publish release** workflow (`.github/workflows/publish.yml`): it checks script syntax, runs the offline tests, builds with `Tools\Build-SupportToolsRelease.ps1 -ApplicationOnly` (plus a delta package against the previous release) and creates the GitHub Release.
 - Anonymous download needs a **public** repository. A private repository would require every technician computer to hold a token, which this tool does not do. Before making a repository public, review it for internal host names, domains and paths.
+
+## Installing on a technician computer
+
+1. Download `SupportTools-x.y.z.zip` from the latest GitHub release and extract it to any folder (for example Downloads).
+2. Double-click `Instalar.cmd`. No administrator rights are needed.
+3. The installer verifies every file (SHA-256), copies the application to `%LOCALAPPDATA%\Programs\EssilorLuxotticaSupportTools`, creates Desktop and Start Menu shortcuts, registers the app in Apps & features and opens the dashboard.
+4. Updates arrive through the **UPDATE** button of the dashboard. Running a newer `Instalar.cmd` over an existing installation also updates it and keeps its settings.
+5. Uninstall from Apps & features (or run `Desinstalar.ps1` in the install folder). Settings and logs under `%LOCALAPPDATA%\EssilorLuxotticaSupportTools` are kept.
+
+Options: `Instalar.ps1 -Target <folder>`, `-NoShortcuts`, `-NoUninstallEntry`, `-NoLaunch`.
