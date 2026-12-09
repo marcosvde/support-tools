@@ -72,13 +72,13 @@ jobs:
       - name: Build application package
         run: |
           $v = '${{ steps.v.outputs.version }}'
-          $arguments = @{ Version = $v; Output = (Join-Path $PWD 'feed'); ApplicationOnly = $true }
+          $arguments = @{ Version = $v; Output = (Join-Path $PWD 'output\feed'); ApplicationOnly = $true }
           if (Test-Path .\previous\files.json) { $arguments.BaselineManifest = (Join-Path $PWD 'previous\files.json') }
           .\Tools\Build-SupportToolsRelease.ps1 @arguments
           # GitHub Release assets are flat: the updater fetches each file by its name.
           New-Item -ItemType Directory assets -Force | Out-Null
-          Copy-Item feed\latest.json assets\
-          Get-ChildItem feed\releases -Recurse -File | ForEach-Object { Copy-Item $_.FullName assets\ -Force }
+          Copy-Item output\feed\latest.json assets\
+          Get-ChildItem output\feed\releases -Recurse -File | ForEach-Object { Copy-Item $_.FullName assets\ -Force }
           Get-ChildItem assets | Format-Table Name, Length
 
       - name: Create release
