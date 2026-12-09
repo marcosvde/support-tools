@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 [CmdletBinding()]param()
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
@@ -18,6 +18,7 @@ foreach ($n in 'LockoutCard', 'LockoutTitle', 'LockoutPanel', 'LockoutBadge', 'L
 $script:DashboardToolPaths = @{ LAPS = 'x'; ADTools = 'y' }
 function Invoke-Tool { }
 function Start-DashboardUnlock { param($Sam) $script:UnlockRequested = $Sam }
+function Get-ADLockoutTier { param($DistinguishedName) if ($DistinguishedName -match 'OU=T2') { 'T2' } elseif ($DistinguishedName -match 'OU=T3') { 'T3' } else { 'Unknown' } }
 
 $runtime = Join-Path $env:TEMP ('lockout-ui-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $runtime
@@ -61,23 +62,27 @@ try {
     function Disconnect-SupportToolsAdEnvironment { param($Context) }
     function Write-ADLockoutUnlockAuditEntry { param($RuntimeRoot, $TargetSamAccountName, $TargetObjectGuid, $TargetDistinguishedName, $PerformedByAccount, $ConsoleUser, $Result, $ErrorMessage, $PostUnlockConfirmedUnlocked) $script:Audit += [pscustomobject]@{ Sam = $TargetSamAccountName; Result = $Result; Confirmed = $PostUnlockConfirmedUnlocked; By = $PerformedByAccount } }
     function Invoke-SupportToolsAdCommand {
-        param($Context, $Command, $Parameters)
-        $script:Calls += $Command
+        param($Context, $Command, $Parameters, $Credential)
+        $script:Calls += $Command; if ($Command -eq 'Unlock-ADAccount') { $script:UsedCredential = $Credential }
         switch ($Command) {
-            'Get-ADUser' { if ($Parameters.ContainsKey('LDAPFilter')) { return [pscustomobject]@{ DistinguishedName = 'CN=jsilva,OU=BR,DC=x'; ObjectGUID = [guid]::NewGuid(); LockedOut = $true } } else { return [pscustomobject]@{ LockedOut = $script:Locked } } }
-            'Set-ADObject' { if ($script:FailSet) { throw 'Insufficient access rights' }; if ($Parameters.Replace.lockoutTime -ne 0) { throw 'wrong attribute' }; $script:Locked = $false }
+            'Get-ADUser' { if ($Parameters.ContainsKey('LDAPFilter')) { return [pscustomobject]@{ DistinguishedName = 'CN=jsilva,OU=People,OU=T2,DC=x'; ObjectGUID = [guid]::NewGuid(); LockedOut = $true } } else { return [pscustomobject]@{ LockedOut = $script:Locked } } }
+            'Unlock-ADAccount' { if ($script:FailSet) { throw 'Insufficient access rights' }; $script:Locked = $false }
         }
     }
-    $request = @{ Sam = 'jsilva'; SamFilter = 'jsilva'; Profile = $null; Credential = $null; Operator = 'ad2\tech'; RuntimeRoot = $runtime; ModulePath = 'x'; ConsoleModulePath = 'y' }
+    $ad2 = [pscredential]::new('ELCORP\AD2_tech', (ConvertTo-SecureString 'not-a-real-password' -AsPlainText -Force))
+    $request = @{ Sam = 'jsilva'; SamFilter = 'jsilva'; Profile = $null; Credential = $null; Operator = 'ignored'; Ad2 = $ad2; Ad3 = $null; RuntimeRoot = $runtime; ModulePath = 'x'; ConsoleModulePath = 'y' }
     $result = Invoke-DashboardUnlockRead $request $null
     Assert-Test ($result.Success -and -not $result.Error) 'A verified unlock must succeed.'
-    Assert-Test ($script:Calls -contains 'Set-ADObject') 'Unlock must write lockoutTime through the allowed command.'
-    Assert-Test ($script:Audit.Count -eq 1 -and $script:Audit[0].Result -eq 'Success' -and $script:Audit[0].By -eq 'ad2\tech' -and $script:Audit[0].Confirmed) 'A successful unlock must be audited with the operator.'
+    Assert-Test ($script:Calls -contains 'Unlock-ADAccount' -and $script:UsedCredential.UserName -eq 'ELCORP\AD2_tech') 'A T2 account must be unlocked with the AD2 credential.'
+    Assert-Test ($script:Audit.Count -eq 1 -and $script:Audit[0].Result -eq 'Success' -and $script:Audit[0].By -eq 'ELCORP\AD2_tech' -and $script:Audit[0].Confirmed) 'A successful unlock must be audited with the operator.'
     $script:Locked = $true; $script:FailSet = $true; $script:Audit = @()
     $failed = Invoke-DashboardUnlockRead $request $null
     Assert-Test ((-not $failed.Success) -and $failed.Error -match 'Insufficient') 'A refused unlock must report the directory error.'
     Assert-Test ($script:Audit.Count -eq 1 -and $script:Audit[0].Result -eq 'Failed') 'A failed unlock must also be audited.'
     $script:FailSet = $false; $script:Locked = $true
+    $noCredential = $request.Clone(); $noCredential.Ad2 = $null; $script:Calls = @()
+    $missing = $false; try { Invoke-DashboardUnlockRead $noCredential $null | Out-Null } catch { $missing = $_.Exception.Message -match 'AD2' }
+    Assert-Test ($missing -and $script:Calls -notcontains 'Unlock-ADAccount') 'Without the AD2 account the unlock must stop with a sign-in hint and no write.'
     function Invoke-SupportToolsAdCommand { param($Context, $Command, $Parameters) if ($Command -eq 'Get-ADUser') { if ($Parameters.ContainsKey('LDAPFilter')) { return @() } }; return $null }
     $threw = $false; try { Invoke-DashboardUnlockRead $request $null | Out-Null } catch { $threw = $true }
     Assert-Test $threw 'An unknown account must fail before any write.'

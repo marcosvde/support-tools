@@ -1,5 +1,7 @@
 ﻿#requires -Version 5.1
 Import-Module (Join-Path $PSScriptRoot 'SupportTools.Distribution.psm1') -ErrorAction Stop
+# Dark theme for every window of every tool (one process-wide handler; set SUPPORTTOOLS_THEME=light to opt out).
+try { Import-Module (Join-Path $PSScriptRoot 'SupportTools.Theme.psm1') -ErrorAction Stop; Enable-SupportToolsDarkTheme } catch { }
 function Get-SupportToolsVersionInfo {
     param([string]$Root, [string]$Tool)
     $metadataPath = Join-Path $Root 'release.json'

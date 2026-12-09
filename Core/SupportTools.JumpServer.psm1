@@ -5,7 +5,7 @@ Set-StrictMode -Version 2.0
 # The list is stored per user, outside the installation folder, and never contains passwords.
 # Credentials live only in memory for the lifetime of the tool window.
 
-$script:AllowedAdCommands = @('Get-ADComputer', 'Get-ADUser', 'Get-ADObject', 'Get-ADDomain', 'Get-ADOrganizationalUnit', 'Set-ADObject')
+$script:AllowedAdCommands = @('Get-ADComputer', 'Get-ADUser', 'Get-ADObject', 'Get-ADDomain', 'Get-ADOrganizationalUnit', 'Set-ADObject', 'Unlock-ADAccount')
 
 function Get-SupportToolsJumpServerStorePath {
     param([string]$Path)

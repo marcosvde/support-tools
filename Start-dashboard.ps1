@@ -1083,9 +1083,14 @@ function Invoke-DashboardUnlockRead {
         if ($found.Count -ne 1) { throw "Account '$($Request.Sam)' was not found (or is ambiguous)." }
         $user = $found[0]
         $failure = $null; $verified = $false
+        # Same rule as the Console: T2 accounts are unlocked with the AD2 administrative account, T3 with AD3.
+        $tier = Get-ADLockoutTier -DistinguishedName ([string]$user.DistinguishedName)
+        $adminType = switch ($tier) { 'T2' { 'AD2' } 'T3' { 'AD3' } default { $null } }
+        if (-not $adminType) { throw "'$($Request.Sam)' is not in a T2/T3 organizational unit. Unlock it from the AD Lockout Monitor Console." }
+        $adminCredential = if ($adminType -eq 'AD2') { $Request.Ad2 } else { $Request.Ad3 }
+        if (-not $adminCredential) { throw "'$($Request.Sam)' is a $tier account: sign in the $adminType account first (use $adminType LOGIN in the dashboard)." }
         try {
-            # Unlocking an account is writing lockoutTime = 0.
-            $null = Invoke-SupportToolsAdCommand -Context $context -Command 'Set-ADObject' -Parameters @{ Identity = [string]$user.DistinguishedName; Replace = @{ lockoutTime = 0 } }
+            $null = Invoke-SupportToolsAdCommand -Context $context -Command 'Unlock-ADAccount' -Credential $adminCredential -Parameters @{ Identity = [string]$user.DistinguishedName }
             $after = @(Invoke-SupportToolsAdCommand -Context $context -Command 'Get-ADUser' -Parameters @{ Identity = [string]$user.DistinguishedName; Properties = @('LockedOut') })
             $verified = ($after.Count -eq 1) -and (-not [bool]$after[0].LockedOut)
             if (-not $verified) { $failure = 'The unlock completed but the account still reads as locked out (replication may take a moment).' }
@@ -1093,7 +1098,7 @@ function Invoke-DashboardUnlockRead {
         catch { $failure = $_.Exception.Message }
         try {
             Write-ADLockoutUnlockAuditEntry -RuntimeRoot $Request.RuntimeRoot -TargetSamAccountName $Request.Sam -TargetObjectGuid ([string]$user.ObjectGUID) `
-                -TargetDistinguishedName ([string]$user.DistinguishedName) -PerformedByAccount $Request.Operator -ConsoleUser ([Environment]::UserName) `
+                -TargetDistinguishedName ([string]$user.DistinguishedName) -PerformedByAccount $adminCredential.UserName -ConsoleUser ([Environment]::UserName) `
                 -Result $(if ($verified) { 'Success' } else { 'Failed' }) -ErrorMessage $failure -PostUnlockConfirmedUnlocked $verified
         } catch { }
         return [pscustomobject]@{ Sam = $Request.Sam; Success = $verified; Error = $failure }
@@ -1107,12 +1112,16 @@ function Start-DashboardUnlock {
     $session = Get-SupportToolsSession
     if (-not $session) { $StatusText.Text = 'Sign in to an AD environment to unlock accounts.'; return }
     if ($script:DashboardUnlockState.Operation) { $StatusText.Text = 'Another unlock is still running.'; return }
-    $answer = [Windows.MessageBox]::Show($window, "Unlock the account '$Sam'?`n`nThe action is recorded in the unlock audit log.", 'Unlock account', [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Question)
+    $config = $null
+    try { $config = Get-Content -LiteralPath (Join-Path $script:LockoutRuntimeRoot 'config.json') -Raw | ConvertFrom-Json } catch { }
+    if (-not ($config -and $config.PSObject.Properties['UnlockEnabled'] -and [bool]$config.UnlockEnabled)) { $StatusText.Text = 'Unlock is disabled in the AD Lockout Monitor settings (UnlockEnabled).'; return }
+    $answer = [Windows.MessageBox]::Show($window, "Unlock the account '$Sam'?`n`nIt is unlocked with your AD2 (T2) or AD3 (T3) account, as in the Console, and recorded in the unlock audit log.", 'Unlock account', [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Question)
     if ($answer -ne [Windows.MessageBoxResult]::Yes) { return }
     $StatusText.Text = "Unlocking $Sam..."
     $operator = if ($session.Credential) { [string]$session.Credential.UserName } else { [Environment]::UserName }
     $request = @{
         Sam = $Sam; SamFilter = (ConvertTo-DashboardLdapValue $Sam); Profile = $session.Profile; Credential = $session.Credential; Operator = $operator
+        Ad2 = (Get-SupportToolsAdminCredential -Type AD2); Ad3 = (Get-SupportToolsAdminCredential -Type AD3)
         RuntimeRoot = $script:LockoutRuntimeRoot
         ModulePath = (Join-Path $Global:ToolRoot 'Core\SupportTools.JumpServer.psm1')
         ConsoleModulePath = (Join-Path $Global:ToolRoot 'ADLockoutMonitor\Modules\ADLockoutMonitor.Console.psm1')
