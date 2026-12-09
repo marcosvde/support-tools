@@ -6,7 +6,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'Start-dashboard.ps1'), [ref]$null, [ref]$null)
 $assignment = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -match '\$xaml$' })[0]
 . ([scriptblock]::Create($assignment.Extent.Text))
-foreach ($name in 'Add-DashboardResultRow', 'Get-DashboardLockoutAge', 'Get-DashboardLockoutDetail', 'Hide-DashboardLockoutCardIfEmpty', 'Complete-DashboardLockoutRow', 'Add-DashboardLockoutRow', 'Update-DashboardLockouts', 'Invoke-DashboardUnlockRead', 'Invoke-DashboardDirectUnlockRead', 'Get-DashboardLockoutItem', 'ConvertTo-DashboardLdapValue') {
+foreach ($name in 'Add-DashboardResultRow', 'Get-DashboardEnabledRuleIds', 'Get-DashboardLockoutAge', 'Get-DashboardLockoutDetail', 'Hide-DashboardLockoutCardIfEmpty', 'Complete-DashboardLockoutRow', 'Add-DashboardLockoutRow', 'Update-DashboardLockouts', 'Invoke-DashboardUnlockRead', 'Invoke-DashboardDirectUnlockRead', 'Get-DashboardLockoutItem', 'ConvertTo-DashboardLdapValue') {
     $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
     . ([scriptblock]::Create($function.Extent.Text))
 }
@@ -23,12 +23,14 @@ function Get-ADLockoutTier { param($DistinguishedName) if ($DistinguishedName -m
 $runtime = Join-Path $env:TEMP ('lockout-ui-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $runtime
 $script:LockoutRuntimeRoot = $runtime
-$script:UnlockedSams = @{}; $script:LockoutSignature = $null; $script:LockoutFirstRead = $true; $script:LockoutRows = @{}; $script:LockoutRendered = $false; $script:DashboardAnimate = $false
+$script:UnlockedSams = @{}; $script:LockoutSignature = $null; $script:LockoutFirstRead = $true; $script:LockoutRows = @{}; $script:LockoutRendered = $false; $script:DashboardAnimate = $false; $script:MonitorRuleCache = @{ Stamp = ''; Ids = @{} }
+function Write-Rules($Rules) { [IO.File]::WriteAllText((Join-Path $runtime 'config.json'), (@{ SchemaVersion = 1; MonitoringRules = @($Rules) } | ConvertTo-Json -Depth 4)) }
+Write-Rules @(@{ RuleId = 'rule-1'; Enabled = $true })
 function Write-State($Heartbeat, $Items) {
     [IO.File]::WriteAllText((Join-Path $runtime 'agent-health.json'), (@{ SchemaVersion = 1; Status = 'Healthy'; LastHeartbeatUtc = $Heartbeat.ToString('o') } | ConvertTo-Json))
     [IO.File]::WriteAllText((Join-Path $runtime 'current-lockouts.json'), (@{ SchemaVersion = 1; Items = @($Items) } | ConvertTo-Json -Depth 5))
 }
-function New-Item2($Sam, $Id) { @{ OccurrenceId = $Id; SamAccountName = $Sam; Name = "User $Sam"; LockoutUtc = [datetime]::UtcNow.AddMinutes(-5).ToString('o'); Tier = 'T2'; DistinguishedName = "CN=$Sam,OU=Botafogo,OU=BR,DC=x" } }
+function New-Item2($Sam, $Id) { @{ OccurrenceId = $Id; SamAccountName = $Sam; Name = "User $Sam"; LockoutUtc = [datetime]::UtcNow.AddMinutes(-5).ToString('o'); Tier = 'T2'; DistinguishedName = "CN=$Sam,OU=Botafogo,OU=BR,DC=x"; MatchedRuleIds = @('rule-1'); ObjectGuid = [guid]::NewGuid().ToString() } }
 try {
     Write-State ([datetime]::UtcNow) @((New-Item2 'jsilva' 'a|1'), (New-Item2 'msouza' 'b|2'))
     Update-DashboardLockouts
@@ -54,6 +56,22 @@ try {
     $script:UnlockedSams = @{}
     Update-DashboardLockouts
     Assert-Test ($LockoutCard.Visibility -eq 'Collapsed' -and $LockoutBadge.Visibility -eq 'Collapsed') 'A stopped Agent must not show stale lockouts.'
+
+    # Respect the monitor: only accounts matched by an enabled rule, one row per account.
+    $script:UnlockedSams = @{}; $script:LockoutRows = @{}; $script:LockoutRendered = $false; $LockoutPanel.Children.Clear()
+    $outside = New-Item2 'outsider' 'o|1'; $outside.MatchedRuleIds = @('rule-other')
+    $unmatched = New-Item2 'unmatched' 'o|2'; $unmatched.Remove('MatchedRuleIds')
+    $dupA = New-Item2 'dup' 'd|1'; $dupB = New-Item2 'dup' 'd|2'; $dupB.ObjectGuid = $dupA.ObjectGuid; $dupA.LockoutUtc = [datetime]::UtcNow.AddMinutes(-20).ToString('o')
+    Write-State ([datetime]::UtcNow) @((New-Item2 'inside' 'i|1'), $outside, $unmatched, $dupA, $dupB)
+    Update-DashboardLockouts
+    $titles = @($LockoutPanel.Children | ForEach-Object { $_.Child.Children[1].Children[0].Text })
+    Assert-Test ($LockoutPanel.Children.Count -eq 2 -and ($titles -join '|') -match 'dup' -and ($titles -join '|') -match 'inside' -and ($titles -join '|') -notmatch 'outsider|unmatched') 'Only accounts matched by an enabled rule may be listed, one row per account.'
+    Assert-Test ($LockoutBadgeText.Text -eq '2') 'The badge must count only the accounts of the enabled rules.'
+    Write-Rules @(@{ RuleId = 'rule-1'; Enabled = $false })
+    (Get-Item (Join-Path $runtime 'config.json')).LastWriteTimeUtc = [datetime]::UtcNow.AddSeconds(5)
+    Update-DashboardLockouts
+    Assert-Test ($LockoutPanel.Children.Count -eq 0 -and $LockoutCard.Visibility -eq 'Collapsed') 'A disabled rule must hide its accounts.'
+    Write-Rules @(@{ RuleId = 'rule-1'; Enabled = $true }); (Get-Item (Join-Path $runtime 'config.json')).LastWriteTimeUtc = [datetime]::UtcNow.AddSeconds(10)
 
     # Animation: an unlocked row turns green with a check mark, stays briefly, then fades out and is removed; a new lockout slides in.
     $script:DashboardAnimate = $true; $script:LockoutRows = @{}; $script:LockoutRendered = $false; $script:UnlockedSams = @{}

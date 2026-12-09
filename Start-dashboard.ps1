@@ -1407,6 +1407,26 @@ function Add-DashboardLockoutRow {
 }
 
 $script:LockoutRendered = $false
+$script:MonitorRuleCache = @{ Stamp = ''; Ids = @{} }
+function Get-DashboardEnabledRuleIds {
+    # Enabled monitoring rules from the monitor's config.json (re-read only when the file changes). When the file cannot
+    # be read the last known set is kept.
+    $path = Join-Path $script:LockoutRuntimeRoot 'config.json'
+    try {
+        if (-not (Test-Path -LiteralPath $path)) { return @{} }
+        $stamp = [string](Get-Item -LiteralPath $path).LastWriteTimeUtc.Ticks
+        if ($stamp -ne $script:MonitorRuleCache.Stamp) {
+            $config = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+            $ids = @{}
+            foreach ($rule in @($config.MonitoringRules)) {
+                if ($rule -and $rule.PSObject.Properties['Enabled'] -and $rule.Enabled -and $rule.PSObject.Properties['RuleId'] -and $rule.RuleId) { $ids[[string]$rule.RuleId] = $true }
+            }
+            $script:MonitorRuleCache = @{ Stamp = $stamp; Ids = $ids }
+        }
+    } catch { }
+    return $script:MonitorRuleCache.Ids
+}
+
 function Update-DashboardLockouts {
     # Reads the Agent's published state (small local files) and reconciles the rows. Silent when the Agent is not running.
     try {
@@ -1421,7 +1441,18 @@ function Update-DashboardLockouts {
     }
     catch { return }
     foreach ($key in @($script:UnlockedSams.Keys)) { if (([datetime]::UtcNow - $script:UnlockedSams[$key]).TotalMinutes -gt 3) { $script:UnlockedSams.Remove($key) } }
-    $items = @($items | Where-Object { $_ -and $_.SamAccountName -and -not $script:UnlockedSams.ContainsKey(([string]$_.SamAccountName).ToLowerInvariant()) } | Sort-Object { [string]$_.LockoutUtc })
+        # Same rule as the Console's Active Lockouts: only accounts matched by an enabled monitoring rule, one row per account.
+    $enabledRules = Get-DashboardEnabledRuleIds
+    $items = @($items | Where-Object {
+        $_ -and $_.SamAccountName -and -not $script:UnlockedSams.ContainsKey(([string]$_.SamAccountName).ToLowerInvariant()) -and
+        (@(if ($_.PSObject.Properties['MatchedRuleIds']) { $_.MatchedRuleIds } else { @() }) | Where-Object { $enabledRules.ContainsKey([string]$_) }).Count -gt 0
+    })
+    $latestByAccount = [ordered]@{}
+    foreach ($item in ($items | Sort-Object { [string]$_.LockoutUtc } -Descending)) {
+        $key = if ($item.PSObject.Properties['ObjectGuid'] -and $item.ObjectGuid) { ([string]$item.ObjectGuid).ToLowerInvariant() } else { ([string]$item.SamAccountName).ToLowerInvariant() }
+        if (-not $latestByAccount.Contains($key)) { $latestByAccount[$key] = $item }
+    }
+    $items = @($latestByAccount.Values | Sort-Object { [string]$_.LockoutUtc })
     $current = @{}; foreach ($item in $items) { $current[[string]$item.OccurrenceId] = $item }
 
     # Rows whose lockout is gone: unlocked.
