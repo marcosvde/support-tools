@@ -76,4 +76,8 @@ $versionText = Get-Content -LiteralPath (Join-Path $root 'Core\SupportTools.Vers
 Assert-Test ($versionText -match 'SupportTools\.Theme\.psm1' -and $versionText -match 'Enable-SupportToolsDarkTheme') 'The version module must enable the dark theme for every tool.'
 $themeText = Get-Content -LiteralPath (Join-Path $root 'Core\SupportTools.Theme.psm1') -Raw
 Assert-Test ($themeText -match "SUPPORTTOOLS_THEME -eq 'light'") 'SUPPORTTOOLS_THEME=light must opt out of the dark theme.'
+# The dashboard registers the theme before its first window (the environment dialog opens before the dashboard).
+$dashboardText = [IO.File]::ReadAllText((Join-Path $root 'Start-dashboard.ps1'))
+$themeAt = $dashboardText.IndexOf('SupportTools.Theme.psm1'); $environmentAt = $dashboardText.IndexOf('$null = Request-DashboardEnvironment')
+Assert-Test ($themeAt -gt 0 -and $environmentAt -gt $themeAt) 'The dark theme must be registered before the environment dialog opens.'
 "PASS: $script:count dark theme assertions; color rules, dashboard palette preserved and $($tools.Count) tool windows fully themed."

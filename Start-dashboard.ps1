@@ -41,6 +41,8 @@ Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.JumpServer.psm1') -
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Session.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Distribution.psm1') -ErrorAction Stop
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Prerequisites.psm1') -ErrorAction Stop
+# The dark theme must be active before the first window (the environment dialog) opens.
+try { Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Theme.psm1') -ErrorAction Stop; Enable-SupportToolsDarkTheme } catch { }
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.AdSession.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Graph.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.GraphAuthentication.psm1') -ErrorAction Stop
@@ -1006,7 +1008,7 @@ function Invoke-DashboardSearchRead {
 
 function Add-DashboardResultRow {
     # One result card: glyph, title, detail line and the action buttons ($Actions = @{ Label; Tool; Query }).
-    param([string]$Glyph, [string]$Accent, [string]$Title, [string]$Detail, [object[]]$Actions, [string]$DetailColor = '#969696', [Windows.Controls.Panel]$Panel)
+    param([string]$Glyph, [string]$Accent, [string]$Title, [string]$Detail, [object[]]$Actions, [string]$DetailColor = '#969696', [Windows.Controls.Panel]$Panel, [switch]$PassThru)
     if (-not $Panel) { $Panel = $ResultsPanel }
     $converter = [System.Windows.Media.BrushConverter]::new()
     $card = New-Object Windows.Controls.Border
@@ -1049,7 +1051,9 @@ function Add-DashboardResultRow {
     }
     [void]$grid.Children.Add($buttons)
     $card.Child = $grid
+    $card.Tag = [pscustomobject]@{ Detail = $(if ($Detail) { $line } else { $null }); Icon = $icon; Buttons = $buttons }
     [void]$Panel.Children.Add($card)
+    if ($PassThru) { return $card }
 }
 
 function Show-DashboardSearchResults {
@@ -1312,8 +1316,99 @@ function Start-DashboardUnlock {
     catch { $StatusText.Text = "Could not unlock $Sam`: $($_.Exception.Message)" }
 }
 
+# Locked-out rows are kept by OccurrenceId: new lockouts slide in, an unlocked account turns green with a check
+# mark and then fades out. $script:DashboardAnimate = $false removes rows immediately (tests).
+$script:DashboardAnimate = $true
+$script:LockoutRows = @{}
+$script:LockoutOrder = @()
+$script:LockoutStamp = ''
+
+function Get-DashboardLockoutAge {
+    param($Item)
+    try {
+        $span = [datetime]::UtcNow - ([datetime]$Item.LockoutUtc).ToUniversalTime()
+        if ($span.TotalHours -ge 1) { return ('locked {0}h {1}m ago' -f ([int]$span.Hours + 24 * [int]$span.Days), $span.Minutes) }
+        return ('locked {0}m ago' -f [int][math]::Max(0, [math]::Floor($span.TotalMinutes)))
+    } catch { return '' }
+}
+
+function Get-DashboardLockoutDetail {
+    param($Item)
+    $ou = ''
+    $ouParts = @(([string]$Item.DistinguishedName -split ',(?=(?:OU|CN)=)') | Where-Object { $_ -like 'OU=*' } | ForEach-Object { $_.Substring(3) })
+    if ($ouParts.Count) { $ou = ($ouParts | Select-Object -First 3) -join ' / ' }
+    return (@((Get-DashboardLockoutAge $Item), [string]$Item.Tier, $ou) | Where-Object { $_ }) -join '  |  '
+}
+
+function Hide-DashboardLockoutCardIfEmpty {
+    if ($LockoutPanel.Children.Count -eq 0 -and $script:LockoutRows.Count -eq 0) {
+        $LockoutCard.Visibility = [Windows.Visibility]::Collapsed
+        $LockoutBadge.Visibility = [Windows.Visibility]::Collapsed
+    }
+}
+
+function Complete-DashboardLockoutRow {
+    # The account was unlocked: success colours and check mark, a short pause, then the row fades and collapses.
+    param([Windows.Controls.Border]$Card)
+    if (-not $Card) { return }
+    if (-not $script:DashboardAnimate) { $LockoutPanel.Children.Remove($Card); return }
+    $converter = [System.Windows.Media.BrushConverter]::new()
+    $parts = $Card.Tag
+    try {
+        $Card.Background = $converter.ConvertFromString('#1F4D35')
+        if ($parts.Icon) { $parts.Icon.Text = [string][char]0xE73E; $parts.Icon.Foreground = $converter.ConvertFromString('#5FD38A') }
+        if ($parts.Detail) { $parts.Detail.Text = 'Unlocked'; $parts.Detail.Foreground = $converter.ConvertFromString('#8FE0AE') }
+        if ($parts.Buttons) { $parts.Buttons.Visibility = [Windows.Visibility]::Collapsed }
+        $scale = New-Object Windows.Media.ScaleTransform(1, 1)
+        $Card.LayoutTransform = $scale
+        $Card.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5)
+    } catch { }
+    # No closures: the handlers run in the script scope (functions and controls resolve there); the row travels in Tag.
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromMilliseconds(1100)
+    $timer.Tag = $Card
+    $timer.Add_Tick({
+        param($sender, $eventArgs)
+        $sender.Stop()
+        $row = $sender.Tag
+        try {
+            $row.BeginAnimation([Windows.UIElement]::OpacityProperty, (New-Object Windows.Media.Animation.DoubleAnimation(1, 0, [Windows.Duration][TimeSpan]::FromMilliseconds(380))))
+            $row.LayoutTransform.BeginAnimation([Windows.Media.ScaleTransform]::ScaleYProperty, (New-Object Windows.Media.Animation.DoubleAnimation(1, 0, [Windows.Duration][TimeSpan]::FromMilliseconds(380))))
+            $remove = New-Object System.Windows.Threading.DispatcherTimer
+            $remove.Interval = [TimeSpan]::FromMilliseconds(420)
+            $remove.Tag = $row
+            $remove.Add_Tick({
+                param($s2, $e2)
+                $s2.Stop()
+                try { $LockoutPanel.Children.Remove($s2.Tag) } catch { }
+                Hide-DashboardLockoutCardIfEmpty
+            })
+            $remove.Start()
+        } catch { try { $LockoutPanel.Children.Remove($row) } catch { }; Hide-DashboardLockoutCardIfEmpty }
+    })
+    $timer.Start()
+}
+
+function Add-DashboardLockoutRow {
+    param($Item)
+    $name = if ($Item.Name -and $Item.Name -ne $Item.SamAccountName) { '{0}  ({1})' -f $Item.Name, $Item.SamAccountName } else { [string]$Item.SamAccountName }
+    $card = Add-DashboardResultRow -Panel $LockoutPanel -Glyph ([string][char]0xE72E) -Accent '#FF7878' -Title $name -Detail (Get-DashboardLockoutDetail $Item) -DetailColor '#C99A9A' -PassThru -Actions @(
+        @{ Label = 'UNLOCK'; Tool = 'Unlock'; Query = [string]$Item.SamAccountName }, @{ Label = 'AD TOOLS'; Tool = 'ADTools'; Query = [string]$Item.SamAccountName })
+    # Newest first: the row was appended, move it to the top.
+    $LockoutPanel.Children.Remove($card); $LockoutPanel.Children.Insert(0, $card)
+    if ($script:DashboardAnimate -and $script:LockoutRendered) {
+        $card.Opacity = 0
+        $slide = New-Object Windows.Media.TranslateTransform(0, -14)
+        $card.RenderTransform = $slide
+        $card.BeginAnimation([Windows.UIElement]::OpacityProperty, (New-Object Windows.Media.Animation.DoubleAnimation(0, 1, [Windows.Duration][TimeSpan]::FromMilliseconds(420))))
+        $slide.BeginAnimation([Windows.Media.TranslateTransform]::YProperty, (New-Object Windows.Media.Animation.DoubleAnimation(-14, 0, [Windows.Duration][TimeSpan]::FromMilliseconds(420))))
+    }
+    return $card
+}
+
+$script:LockoutRendered = $false
 function Update-DashboardLockouts {
-    # Reads the Agent's published state (small local files). Silent when the Agent is not running.
+    # Reads the Agent's published state (small local files) and reconciles the rows. Silent when the Agent is not running.
     try {
         $healthPath = Join-Path $script:LockoutRuntimeRoot 'agent-health.json'
         $statePath = Join-Path $script:LockoutRuntimeRoot 'current-lockouts.json'
@@ -1326,49 +1421,67 @@ function Update-DashboardLockouts {
     }
     catch { return }
     foreach ($key in @($script:UnlockedSams.Keys)) { if (([datetime]::UtcNow - $script:UnlockedSams[$key]).TotalMinutes -gt 3) { $script:UnlockedSams.Remove($key) } }
-    $items = @($items | Where-Object { $_ -and $_.SamAccountName -and -not $script:UnlockedSams.ContainsKey(([string]$_.SamAccountName).ToLowerInvariant()) } | Sort-Object { [string]$_.LockoutUtc } -Descending)
-    $signature = ($items | ForEach-Object { [string]$_.OccurrenceId }) -join ';'
-    if ($signature -eq $script:LockoutSignature) { return }
-    $previous = @{}; foreach ($id in @($script:LockoutSignature -split ';')) { if ($id) { $previous[$id] = $true } }
-    $script:LockoutSignature = $signature
-    $LockoutPanel.Children.Clear()
-    if ($items.Count -eq 0) {
-        $LockoutCard.Visibility = [Windows.Visibility]::Collapsed
-        $LockoutBadge.Visibility = [Windows.Visibility]::Collapsed
-        $script:LockoutFirstRead = $false
-        return
+    $items = @($items | Where-Object { $_ -and $_.SamAccountName -and -not $script:UnlockedSams.ContainsKey(([string]$_.SamAccountName).ToLowerInvariant()) } | Sort-Object { [string]$_.LockoutUtc })
+    $current = @{}; foreach ($item in $items) { $current[[string]$item.OccurrenceId] = $item }
+
+    # Rows whose lockout is gone: unlocked.
+    foreach ($id in @($script:LockoutRows.Keys)) {
+        if (-not $current.ContainsKey($id)) { $card = $script:LockoutRows[$id]; $script:LockoutRows.Remove($id); Complete-DashboardLockoutRow -Card $card }
     }
-    $LockoutTitle.Text = if ($items.Count -eq 1) { '1 account locked out (AD Lockout Monitor)' } else { "$($items.Count) accounts locked out (AD Lockout Monitor)" }
-    $LockoutBadgeText.Text = [string]$items.Count
-    $LockoutBadge.Visibility = [Windows.Visibility]::Visible
-    $LockoutCard.Visibility = [Windows.Visibility]::Visible
+    # New lockouts (oldest first, each inserted on top, so the newest ends up first).
     $newOnes = @()
-    foreach ($item in ($items | Select-Object -First 25)) {
-        $name = if ($item.Name -and $item.Name -ne $item.SamAccountName) { '{0}  ({1})' -f $item.Name, $item.SamAccountName } else { [string]$item.SamAccountName }
-        $age = ''
-        try { $span = [datetime]::UtcNow - ([datetime]$item.LockoutUtc).ToUniversalTime(); $age = if ($span.TotalHours -ge 1) { 'locked {0}h {1}m ago' -f [int]$span.Hours + 24 * [int]$span.Days, $span.Minutes } else { 'locked {0}m ago' -f [int][math]::Max(0, [math]::Floor($span.TotalMinutes)) } } catch { }
-        $ou = ''
-        $ouParts = @(([string]$item.DistinguishedName -split ',(?=(?:OU|CN)=)') | Where-Object { $_ -like 'OU=*' } | ForEach-Object { $_.Substring(3) })
-        if ($ouParts.Count) { $ou = ($ouParts | Select-Object -First 3) -join ' / ' }
-        $detail = (@($age, [string]$item.Tier, $ou) | Where-Object { $_ }) -join '  |  '
-        Add-DashboardResultRow -Panel $LockoutPanel -Glyph ([string][char]0xE72E) -Accent '#FF7878' -Title $name -Detail $detail -DetailColor '#C99A9A' -Actions @(
-            @{ Label = 'UNLOCK'; Tool = 'Unlock'; Query = [string]$item.SamAccountName }, @{ Label = 'AD TOOLS'; Tool = 'ADTools'; Query = [string]$item.SamAccountName })
-        if (-not $previous.ContainsKey([string]$item.OccurrenceId)) { $newOnes += [string]$item.SamAccountName }
+    foreach ($item in ($items | Select-Object -Last 25)) {
+        $id = [string]$item.OccurrenceId
+        if ($script:LockoutRows.ContainsKey($id)) { continue }
+        $script:LockoutRows[$id] = Add-DashboardLockoutRow -Item $item
+        $newOnes += [string]$item.SamAccountName
     }
-    if ($newOnes.Count -gt 0 -and -not $script:LockoutFirstRead) { $StatusText.Text = 'New lockout: ' + ($newOnes -join ', ') }
+    # Ages move on every refresh.
+    foreach ($id in @($script:LockoutRows.Keys)) {
+        $row = $script:LockoutRows[$id]
+        if ($row.Tag -and $row.Tag.Detail -and $current.ContainsKey($id)) { $row.Tag.Detail.Text = Get-DashboardLockoutDetail $current[$id] }
+    }
+    $script:LockoutSignature = (@($current.Keys | Sort-Object) -join ';')
+    if ($items.Count -gt 0) {
+        $LockoutTitle.Text = if ($items.Count -eq 1) { '1 account locked out (AD Lockout Monitor)' } else { "$($items.Count) accounts locked out (AD Lockout Monitor)" }
+        $LockoutBadgeText.Text = [string]$items.Count
+        $LockoutBadge.Visibility = [Windows.Visibility]::Visible
+        $LockoutCard.Visibility = [Windows.Visibility]::Visible
+    }
+    else {
+        $LockoutBadge.Visibility = [Windows.Visibility]::Collapsed
+        if ($LockoutPanel.Children.Count -eq 0) { $LockoutCard.Visibility = [Windows.Visibility]::Collapsed }
+        else { $LockoutTitle.Text = 'All accounts unlocked' }
+    }
+    if ($newOnes.Count -gt 0 -and $script:LockoutRendered) { $StatusText.Text = 'New lockout: ' + ($newOnes -join ', ') }
+    $script:LockoutRendered = $true
     $script:LockoutFirstRead = $false
 }
 
 $LockoutOpenButton.Add_Click({ $ADLockoutMonitorButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)) })
+# Real-time: the Agent state files are stat-checked every second and re-read only when they change
+# (plus every 15 s so the "locked N min ago" text keeps moving).
 $script:LockoutTimer = New-Object System.Windows.Threading.DispatcherTimer
-$script:LockoutTimer.Interval = [TimeSpan]::FromSeconds(15)
-$script:LockoutTimer.Add_Tick({ Update-DashboardLockouts })
+$script:LockoutTimer.Interval = [TimeSpan]::FromSeconds(1)
+$script:LockoutLastFull = [datetime]::MinValue
+$script:LockoutTimer.Add_Tick({
+    try {
+        $stamp = ''
+        foreach ($name in 'current-lockouts.json', 'agent-health.json') {
+            $file = Join-Path $script:LockoutRuntimeRoot $name
+            if (Test-Path -LiteralPath $file) { $stamp += [string](Get-Item -LiteralPath $file).LastWriteTimeUtc.Ticks + ';' }
+        }
+        if ($stamp -ne $script:LockoutStamp -or ([datetime]::UtcNow - $script:LockoutLastFull).TotalSeconds -ge 15) {
+            $script:LockoutStamp = $stamp; $script:LockoutLastFull = [datetime]::UtcNow
+            Update-DashboardLockouts
+        }
+    } catch { }
+})
 $window.Add_ContentRendered({
     if ($script:LockoutTimer.IsEnabled) { return }
     $script:LockoutTimer.Start()
     Update-DashboardLockouts
 })
-
 # ---------------------------------------------------------------------
 # Update notice: a light background check of the update source (shared folder or GitHub Releases) shows
 # an UPDATE button when a newer version is published. Failures stay silent; the updater has the details.

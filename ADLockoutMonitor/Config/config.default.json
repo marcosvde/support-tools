@@ -1,7 +1,7 @@
 {
   "SchemaVersion": 1,
   "ConfigurationRevision": 1,
-  "PollingIntervalSeconds": 60,
+  "PollingIntervalSeconds": 30,
   "UnlockEnabled": true,
   "BrowseRootIds": [
     "e8094c80-8e40-414c-971b-c6c1c27ab505"

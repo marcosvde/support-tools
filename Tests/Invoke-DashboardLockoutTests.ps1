@@ -6,7 +6,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'Start-dashboard.ps1'), [ref]$null, [ref]$null)
 $assignment = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -match '\$xaml$' })[0]
 . ([scriptblock]::Create($assignment.Extent.Text))
-foreach ($name in 'Add-DashboardResultRow', 'Update-DashboardLockouts', 'Invoke-DashboardUnlockRead', 'Invoke-DashboardDirectUnlockRead', 'Get-DashboardLockoutItem', 'ConvertTo-DashboardLdapValue') {
+foreach ($name in 'Add-DashboardResultRow', 'Get-DashboardLockoutAge', 'Get-DashboardLockoutDetail', 'Hide-DashboardLockoutCardIfEmpty', 'Complete-DashboardLockoutRow', 'Add-DashboardLockoutRow', 'Update-DashboardLockouts', 'Invoke-DashboardUnlockRead', 'Invoke-DashboardDirectUnlockRead', 'Get-DashboardLockoutItem', 'ConvertTo-DashboardLdapValue') {
     $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
     . ([scriptblock]::Create($function.Extent.Text))
 }
@@ -23,7 +23,7 @@ function Get-ADLockoutTier { param($DistinguishedName) if ($DistinguishedName -m
 $runtime = Join-Path $env:TEMP ('lockout-ui-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $runtime
 $script:LockoutRuntimeRoot = $runtime
-$script:UnlockedSams = @{}; $script:LockoutSignature = $null; $script:LockoutFirstRead = $true
+$script:UnlockedSams = @{}; $script:LockoutSignature = $null; $script:LockoutFirstRead = $true; $script:LockoutRows = @{}; $script:LockoutRendered = $false; $script:DashboardAnimate = $false
 function Write-State($Heartbeat, $Items) {
     [IO.File]::WriteAllText((Join-Path $runtime 'agent-health.json'), (@{ SchemaVersion = 1; Status = 'Healthy'; LastHeartbeatUtc = $Heartbeat.ToString('o') } | ConvertTo-Json))
     [IO.File]::WriteAllText((Join-Path $runtime 'current-lockouts.json'), (@{ SchemaVersion = 1; Items = @($Items) } | ConvertTo-Json -Depth 5))
@@ -55,6 +55,29 @@ try {
     Update-DashboardLockouts
     Assert-Test ($LockoutCard.Visibility -eq 'Collapsed' -and $LockoutBadge.Visibility -eq 'Collapsed') 'A stopped Agent must not show stale lockouts.'
 
+    # Animation: an unlocked row turns green with a check mark, stays briefly, then fades out and is removed; a new lockout slides in.
+    $script:DashboardAnimate = $true; $script:LockoutRows = @{}; $script:LockoutRendered = $false; $script:UnlockedSams = @{}
+    $LockoutPanel.Children.Clear()
+    function Step-Dispatcher([double]$Seconds) { $end = [datetime]::UtcNow.AddSeconds($Seconds); while ([datetime]::UtcNow -lt $end) { [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::ApplicationIdle); Start-Sleep -Milliseconds 40 } }
+    Write-State ([datetime]::UtcNow) @((New-Item2 'ana' 'x|1'), (New-Item2 'bia' 'x|2'))
+    Update-DashboardLockouts
+    Assert-Test ($LockoutPanel.Children.Count -eq 2 -and $LockoutPanel.Children[0].Opacity -eq 1) 'Rows present at the first read must not animate in.'
+    Write-State ([datetime]::UtcNow) @((New-Item2 'ana' 'x|1'), (New-Item2 'bia' 'x|2'), (New-Item2 'caio' 'x|3'))
+    Update-DashboardLockouts
+    Assert-Test ($LockoutPanel.Children.Count -eq 3 -and $LockoutPanel.Children[0].Opacity -eq 0) 'A new lockout must slide in on top.'
+    Step-Dispatcher 0.7
+    Write-State ([datetime]::UtcNow) @((New-Item2 'ana' 'x|1'), (New-Item2 'caio' 'x|3'))
+    Update-DashboardLockouts
+    $green = @($LockoutPanel.Children | Where-Object { $_.Tag.Detail.Text -eq 'Unlocked' })
+    Assert-Test ($green.Count -eq 1 -and $green[0].Tag.Icon.Text -eq [string][char]0xE73E -and $LockoutPanel.Children.Count -eq 3) 'An unlocked row must show the success state before it disappears.'
+    Assert-Test ($LockoutBadgeText.Text -eq '2') 'The badge must count only the still-locked accounts at once.'
+    Step-Dispatcher 2.4
+    Assert-Test ($LockoutPanel.Children.Count -eq 2) 'The unlocked row must be removed after its animation.'
+    Write-State ([datetime]::UtcNow) @()
+    Update-DashboardLockouts
+    Step-Dispatcher 2.4
+    Assert-Test ($LockoutCard.Visibility -eq 'Collapsed' -and $LockoutPanel.Children.Count -eq 0) 'The alert card must hide once the last row has faded out.'
+    $script:DashboardAnimate = $false
     # Unlock worker with the directory layer replaced by recorders.
     $script:Calls = @(); $script:Audit = @(); $script:Locked = $true; $script:FailSet = $false
     function Import-Module { }
