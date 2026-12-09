@@ -1,0 +1,89 @@
+#requires -Version 5.1
+[CmdletBinding()]param()
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+$root = Split-Path -Parent $PSScriptRoot
+$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'Start-dashboard.ps1'), [ref]$null, [ref]$null)
+$assignment = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -match '\$xaml$' })[0]
+. ([scriptblock]::Create($assignment.Extent.Text))
+foreach ($name in 'Add-DashboardResultRow', 'Update-DashboardLockouts', 'Invoke-DashboardUnlockRead', 'ConvertTo-DashboardLdapValue') {
+    $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+    . ([scriptblock]::Create($function.Extent.Text))
+}
+$script:count = 0
+function Assert-Test($Value, $Message) { if (-not $Value) { throw $Message }; $script:count++ }
+
+$window = [Windows.Markup.XamlReader]::Parse($xaml.OuterXml)
+foreach ($n in 'LockoutCard', 'LockoutTitle', 'LockoutPanel', 'LockoutBadge', 'LockoutBadgeText', 'StatusText', 'ResultsPanel') { Set-Variable $n ($window.FindName($n)) }
+$script:DashboardToolPaths = @{ LAPS = 'x'; ADTools = 'y' }
+function Invoke-Tool { }
+function Start-DashboardUnlock { param($Sam) $script:UnlockRequested = $Sam }
+
+$runtime = Join-Path $env:TEMP ('lockout-ui-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $runtime
+$script:LockoutRuntimeRoot = $runtime
+$script:UnlockedSams = @{}; $script:LockoutSignature = $null; $script:LockoutFirstRead = $true
+function Write-State($Heartbeat, $Items) {
+    [IO.File]::WriteAllText((Join-Path $runtime 'agent-health.json'), (@{ SchemaVersion = 1; Status = 'Healthy'; LastHeartbeatUtc = $Heartbeat.ToString('o') } | ConvertTo-Json))
+    [IO.File]::WriteAllText((Join-Path $runtime 'current-lockouts.json'), (@{ SchemaVersion = 1; Items = @($Items) } | ConvertTo-Json -Depth 5))
+}
+function New-Item2($Sam, $Id) { @{ OccurrenceId = $Id; SamAccountName = $Sam; Name = "User $Sam"; LockoutUtc = [datetime]::UtcNow.AddMinutes(-5).ToString('o'); Tier = 'T2'; DistinguishedName = "CN=$Sam,OU=Botafogo,OU=BR,DC=x" } }
+try {
+    Write-State ([datetime]::UtcNow) @((New-Item2 'jsilva' 'a|1'), (New-Item2 'msouza' 'b|2'))
+    Update-DashboardLockouts
+    Assert-Test ($LockoutCard.Visibility -eq 'Visible') 'Locked accounts must show the alert card.'
+    Assert-Test ($LockoutPanel.Children.Count -eq 2) 'Each locked account must have a row.'
+    Assert-Test ($LockoutBadge.Visibility -eq 'Visible' -and $LockoutBadgeText.Text -eq '2') 'The monitor icon must show the lockout count.'
+    Assert-Test ($StatusText.Text -notmatch 'New lockout') 'The first read must not announce existing lockouts as new.'
+    $buttons = @($LockoutPanel.Children[0].Child.Children | Where-Object { $_ -is [Windows.Controls.StackPanel] } | ForEach-Object { $_.Children })
+    Assert-Test ((@($buttons | ForEach-Object { $_.Content }) -contains 'UNLOCK')) 'Rows must offer UNLOCK.'
+    $unlock = $buttons | Where-Object { $_.Content -eq 'UNLOCK' } | Select-Object -First 1
+    Assert-Test ($unlock.Tag.Tool -eq 'Unlock' -and $unlock.Tag.Query) 'UNLOCK must carry the account name.'
+
+    Write-State ([datetime]::UtcNow) @((New-Item2 'jsilva' 'a|1'), (New-Item2 'msouza' 'b|2'), (New-Item2 'newuser' 'c|3'))
+    Update-DashboardLockouts
+    Assert-Test ($StatusText.Text -eq 'New lockout: newuser') 'A new lockout must be announced.'
+    Assert-Test ($LockoutBadgeText.Text -eq '3') 'The badge must follow the count.'
+
+    $script:UnlockedSams['jsilva'] = [datetime]::UtcNow
+    Update-DashboardLockouts
+    Assert-Test ($LockoutPanel.Children.Count -eq 2) 'A just-unlocked account must disappear before the Agent refreshes.'
+
+    Write-State ([datetime]::UtcNow.AddMinutes(-30)) @((New-Item2 'jsilva' 'a|1'))
+    $script:UnlockedSams = @{}
+    Update-DashboardLockouts
+    Assert-Test ($LockoutCard.Visibility -eq 'Collapsed' -and $LockoutBadge.Visibility -eq 'Collapsed') 'A stopped Agent must not show stale lockouts.'
+
+    # Unlock worker with the directory layer replaced by recorders.
+    $script:Calls = @(); $script:Audit = @(); $script:Locked = $true; $script:FailSet = $false
+    function Import-Module { }
+    function Connect-SupportToolsAdEnvironment { param($Profile, $Credential) [pscustomobject]@{ Server = 'dc01' } }
+    function Disconnect-SupportToolsAdEnvironment { param($Context) }
+    function Write-ADLockoutUnlockAuditEntry { param($RuntimeRoot, $TargetSamAccountName, $TargetObjectGuid, $TargetDistinguishedName, $PerformedByAccount, $ConsoleUser, $Result, $ErrorMessage, $PostUnlockConfirmedUnlocked) $script:Audit += [pscustomobject]@{ Sam = $TargetSamAccountName; Result = $Result; Confirmed = $PostUnlockConfirmedUnlocked; By = $PerformedByAccount } }
+    function Invoke-SupportToolsAdCommand {
+        param($Context, $Command, $Parameters)
+        $script:Calls += $Command
+        switch ($Command) {
+            'Get-ADUser' { if ($Parameters.ContainsKey('LDAPFilter')) { return [pscustomobject]@{ DistinguishedName = 'CN=jsilva,OU=BR,DC=x'; ObjectGUID = [guid]::NewGuid(); LockedOut = $true } } else { return [pscustomobject]@{ LockedOut = $script:Locked } } }
+            'Set-ADObject' { if ($script:FailSet) { throw 'Insufficient access rights' }; if ($Parameters.Replace.lockoutTime -ne 0) { throw 'wrong attribute' }; $script:Locked = $false }
+        }
+    }
+    $request = @{ Sam = 'jsilva'; SamFilter = 'jsilva'; Profile = $null; Credential = $null; Operator = 'ad2\tech'; RuntimeRoot = $runtime; ModulePath = 'x'; ConsoleModulePath = 'y' }
+    $result = Invoke-DashboardUnlockRead $request $null
+    Assert-Test ($result.Success -and -not $result.Error) 'A verified unlock must succeed.'
+    Assert-Test ($script:Calls -contains 'Set-ADObject') 'Unlock must write lockoutTime through the allowed command.'
+    Assert-Test ($script:Audit.Count -eq 1 -and $script:Audit[0].Result -eq 'Success' -and $script:Audit[0].By -eq 'ad2\tech' -and $script:Audit[0].Confirmed) 'A successful unlock must be audited with the operator.'
+    $script:Locked = $true; $script:FailSet = $true; $script:Audit = @()
+    $failed = Invoke-DashboardUnlockRead $request $null
+    Assert-Test ((-not $failed.Success) -and $failed.Error -match 'Insufficient') 'A refused unlock must report the directory error.'
+    Assert-Test ($script:Audit.Count -eq 1 -and $script:Audit[0].Result -eq 'Failed') 'A failed unlock must also be audited.'
+    $script:FailSet = $false; $script:Locked = $true
+    function Invoke-SupportToolsAdCommand { param($Context, $Command, $Parameters) if ($Command -eq 'Get-ADUser') { if ($Parameters.ContainsKey('LDAPFilter')) { return @() } }; return $null }
+    $threw = $false; try { Invoke-DashboardUnlockRead $request $null | Out-Null } catch { $threw = $true }
+    Assert-Test $threw 'An unknown account must fail before any write.'
+    "PASS: $script:count lockout dashboard assertions; alert card, badge, new-lockout notice, stale Agent, unlock verification, refusal and audit."
+}
+finally {
+    $window.Close()
+    $safe = [IO.Path]::GetFullPath($runtime); if ($safe.StartsWith($env:TEMP, [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $safe -Recurse -Force }
+}

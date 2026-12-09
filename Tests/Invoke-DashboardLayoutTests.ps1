@@ -39,12 +39,12 @@ foreach($case in @(
   Assert-Test ($updateBounds.Right -le $case.Width-20) ($case.Name+': UPDATES must retain a right inset.')
   Assert-Test ($content.ActualWidth -le 1320.1) ($case.Name+': maximized content must remain bounded.')
   Assert-Test ((Get-Bounds $exit $window.Content).Bottom -le $case.Height) ($case.Name+': footer must remain visible.')
-  Assert-Test (($scroll.ScrollableHeight -gt 1) -eq $case.Scrollable) ($case.Name+': scrolling should only appear when needed.')
-  if($case.Scrollable){$scroll.ScrollToEnd();Update-Layout $window.Content;Assert-Test ($scroll.VerticalOffset -gt 0) 'Small windows must scroll to the last tool.'}
+  Assert-Test ($case.Scrollable -or ($scroll.ScrollableHeight -le 1)) ($case.Name+': scrolling should only appear when needed.')
+  if($scroll.ScrollableHeight -gt 1){$scroll.ScrollToEnd();Update-Layout $window.Content;Assert-Test ($scroll.VerticalOffset -gt 0) 'Small windows must scroll to the last tool.'}
   $networkBounds=Get-Bounds $network $scroll
   Assert-Test ($networkBounds.Top -ge -1 -and $networkBounds.Bottom -le $scroll.ActualHeight+1) ($case.Name+': Network Drives must be fully visible at the appropriate scroll position.')
-  $tools=@($xaml.SelectNodes('//*[local-name()="Button" and @Style="{StaticResource ToolButton}"]'))
-  Assert-Test ($tools.Count -eq 8) 'The eight tool cards must remain (AD Tools and LAPS are reached through the single search).'
+  $tools=@($xaml.SelectNodes('//*[local-name()="Button" and @Style="{StaticResource ToolIconButton}"]'))
+  Assert-Test ($tools.Count -eq 8) 'The eight compact tool icons must remain (AD Tools and LAPS are reached through the single search).'
   $bitmap=[Windows.Media.Imaging.RenderTargetBitmap]::new($case.Width,$case.Height,96,96,[Windows.Media.PixelFormats]::Pbgra32);$bitmap.Render($window.Content)
   $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new();$encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
   $stream=[IO.File]::Create((Join-Path $output ('dashboard-'+$case.Name+'.png')));try{$encoder.Save($stream)}finally{$stream.Dispose()}

@@ -432,7 +432,33 @@ function Set-DashboardInitialBounds {
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style TargetType="Button" x:Key="SmallButton">
+        <Style TargetType="Button" x:Key="ToolIconButton">
+            <Setter Property="Width" Value="52"/>
+            <Setter Property="Height" Value="52"/>
+            <Setter Property="Margin" Value="0,0,10,10"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Background" Value="#343434"/>
+            <Setter Property="BorderBrush" Value="#424242"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#3E3E3E"/>
+                                <Setter Property="BorderBrush" Value="#7FB8F5"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>        <Style TargetType="Button" x:Key="SmallButton">
             <Setter Property="Height" Value="30"/>
             <Setter Property="MinWidth" Value="88"/>
             <Setter Property="Margin" Value="8,0,0,0"/>
@@ -511,6 +537,7 @@ function Set-DashboardInitialBounds {
 
     <Grid Name="DashboardContent" Margin="20" MaxWidth="1320">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -602,7 +629,21 @@ function Set-DashboardInitialBounds {
             </Grid>
         </Border>
 
-        <Border Grid.Row="3" Name="ResultsCard" Visibility="Collapsed" Margin="0,10,0,0" Background="#303030" BorderBrush="#424242" BorderThickness="1" CornerRadius="10" Padding="10">
+        <Border Grid.Row="3" Name="LockoutCard" Visibility="Collapsed" Margin="0,10,0,0" Background="#3A2D2D" BorderBrush="#7A3B3B" BorderThickness="1" CornerRadius="10" Padding="10">
+            <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Grid Margin="2,0,2,8">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="#FF7878" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Grid.Column="1" Name="LockoutTitle" FontWeight="SemiBold" Foreground="#FFB0B0" VerticalAlignment="Center"/>
+                    <Button Grid.Column="2" Name="LockoutOpenButton" Content="OPEN MONITOR" Style="{StaticResource ChipButton}" MinWidth="110"/>
+                </Grid>
+                <ScrollViewer Grid.Row="1" MaxHeight="170" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Name="LockoutPanel"/>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+        <Border Grid.Row="4" Name="ResultsCard" Visibility="Collapsed" Margin="0,10,0,0" Background="#303030" BorderBrush="#424242" BorderThickness="1" CornerRadius="10" Padding="10">
             <Grid>
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <Grid Margin="2,0,2,8">
@@ -615,86 +656,55 @@ function Set-DashboardInitialBounds {
             </Grid>
         </Border>
 
-        <ScrollViewer Name="ToolsScroll" Grid.Row="4" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
+        <ScrollViewer Name="ToolsScroll" Grid.Row="5" Margin="0,16,0,0" VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled" CanContentScroll="False" PanningMode="VerticalOnly">
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1*"/>
-                <ColumnDefinition Width="18"/>
-                <ColumnDefinition Width="1.3*"/>
-                <ColumnDefinition Width="18"/>
-                <ColumnDefinition Width="1*"/>
-            </Grid.ColumnDefinitions>
-
-            <StackPanel Grid.Column="0">
+        <WrapPanel Orientation="Horizontal">
+            <StackPanel Margin="0,0,34,6">
                 <Border Height="3" Background="#7FB8F5" CornerRadius="2" Margin="0,0,0,8"/>
-                <TextBlock Text="Identity &amp; AD" Style="{StaticResource SectionTitle}"/>
-                <TextBlock Text="Search above for users and computers" Foreground="#8A8A8A" FontSize="11" Margin="0,0,0,10"/>
-                <Button Name="ADLockoutMonitorButton" Style="{StaticResource ToolButton}" ToolTip="Monitor lockouts and Agent health">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#7FB8F5" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1"><TextBlock Text="AD Lockout Monitor" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Monitor lockouts and Agent health" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
-                    </Grid>
-                </Button>
+                <TextBlock Text="Identity &amp; AD" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                <WrapPanel Orientation="Horizontal">
+                    <Button Name="ADLockoutMonitorButton" Style="{StaticResource ToolIconButton}" ToolTip="AD Lockout Monitor - Monitor lockouts and Agent health" AutomationProperties.Name="AD Lockout Monitor">
+                        <Grid><TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="24" Foreground="#7FB8F5" HorizontalAlignment="Center" VerticalAlignment="Center"/><Border Name="LockoutBadge" Visibility="Collapsed" MinWidth="18" Height="18" CornerRadius="9" Background="#E5484D" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-30,-24,0"><TextBlock Name="LockoutBadgeText" Text="0" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0"/></Border></Grid>
+                    </Button>
+                </WrapPanel>
             </StackPanel>
-
-            <StackPanel Grid.Column="2">
+            <StackPanel Margin="0,0,34,6">
                 <Border Height="3" Background="#6ED282" CornerRadius="2" Margin="0,0,0,8"/>
-                <TextBlock Text="Device Support" Style="{StaticResource SectionTitle}"/>
-                <TextBlock Text="Remote maintenance and endpoint operations" Foreground="#8A8A8A" FontSize="11" Margin="0,0,0,10"/>
-                <Button Name="RemoveAppsButton" Style="{StaticResource ToolButton}" ToolTip="Remove built-in Windows apps">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#6ED282" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1"><TextBlock Text="Remove Apps" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Remove built-in Windows apps" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
-                    </Grid>
-                </Button>
-                <Button Name="ScreenConnectButton" Style="{StaticResource ToolButton}" ToolTip="Deploy the remote support client">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <TextBlock Text="&#xE8AF;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#6ED282" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1"><TextBlock Text="ScreenConnect" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Deploy the remote support client" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
-                    </Grid>
-                </Button>
-                <Button Name="GlobalProtectButton" Style="{StaticResource ToolButton}" ToolTip="Update VPN portal settings">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#6ED282" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1"><TextBlock Text="GlobalProtect Portal" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Update VPN portal settings" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
-                    </Grid>
-                </Button>
-                <Button Name="PrinterManagementButton" Style="{StaticResource ToolButton}" ToolTip="Inventory, install, and manage printers">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <TextBlock Text="&#xE749;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#6ED282" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1"><TextBlock Text="Printer Management" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Inventory, install, and manage printers" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
-                    </Grid>
-                </Button>
-                <Button Name="NetworkDrivesButton" Style="{StaticResource ToolButton}" ToolTip="List the console user's saved network drives">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <TextBlock Text="&#xE8CE;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#6ED282" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1"><TextBlock Text="Network Drives" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="List the console user's saved network drives" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
-                    </Grid>
-                </Button>
+                <TextBlock Text="Device Support" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                <WrapPanel Orientation="Horizontal">
+                    <Button Name="RemoveAppsButton" Style="{StaticResource ToolIconButton}" ToolTip="Remove Apps - Remove built-in Windows apps" AutomationProperties.Name="Remove Apps">
+                        <Grid><TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="24" Foreground="#6ED282" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+                    </Button>
+                    <Button Name="ScreenConnectButton" Style="{StaticResource ToolIconButton}" ToolTip="ScreenConnect - Deploy the remote support client" AutomationProperties.Name="ScreenConnect">
+                        <Grid><TextBlock Text="&#xE8AF;" FontFamily="{StaticResource IconFont}" FontSize="24" Foreground="#6ED282" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+                    </Button>
+                    <Button Name="GlobalProtectButton" Style="{StaticResource ToolIconButton}" ToolTip="GlobalProtect Portal - Update VPN portal settings" AutomationProperties.Name="GlobalProtect Portal">
+                        <Grid><TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="24" Foreground="#6ED282" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+                    </Button>
+                    <Button Name="PrinterManagementButton" Style="{StaticResource ToolIconButton}" ToolTip="Printer Management - Inventory, install, and manage printers" AutomationProperties.Name="Printer Management">
+                        <Grid><TextBlock Text="&#xE749;" FontFamily="{StaticResource IconFont}" FontSize="24" Foreground="#6ED282" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+                    </Button>
+                    <Button Name="NetworkDrivesButton" Style="{StaticResource ToolIconButton}" ToolTip="Network Drives - List the console user's saved network drives" AutomationProperties.Name="Network Drives">
+                        <Grid><TextBlock Text="&#xE8CE;" FontFamily="{StaticResource IconFont}" FontSize="24" Foreground="#6ED282" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+                    </Button>
+                </WrapPanel>
             </StackPanel>
-
-            <StackPanel Grid.Column="4">
+            <StackPanel Margin="0,0,34,6">
                 <Border Height="3" Background="#F5A524" CornerRadius="2" Margin="0,0,0,8"/>
-                <TextBlock Text="Installers" Style="{StaticResource SectionTitle}"/>
-                <TextBlock Text="Deploy EssilorLuxottica applications" Foreground="#8A8A8A" FontSize="11" Margin="0,0,0,10"/>
-                <Button Name="LabzillaButton" Style="{StaticResource ToolButton}" ToolTip="Deploy Labzilla tools and shortcuts">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <TextBlock Text="&#xE7B8;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#F5A524" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1"><TextBlock Text="Install Labzilla" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Deploy Labzilla tools and shortcuts" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
-                    </Grid>
-                </Button>
-                <Button Name="EmployeePortalButton" Style="{StaticResource ToolButton}" ToolTip="Deploy the employee services portal">
-                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <TextBlock Text="&#xE716;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#F5A524" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1"><TextBlock Text="Employee Portal" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Deploy the employee services portal" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
-                    </Grid>
-                </Button>
+                <TextBlock Text="Installers" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                <WrapPanel Orientation="Horizontal">
+                    <Button Name="LabzillaButton" Style="{StaticResource ToolIconButton}" ToolTip="Install Labzilla - Deploy Labzilla tools and shortcuts" AutomationProperties.Name="Install Labzilla">
+                        <Grid><TextBlock Text="&#xE7B8;" FontFamily="{StaticResource IconFont}" FontSize="24" Foreground="#F5A524" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+                    </Button>
+                    <Button Name="EmployeePortalButton" Style="{StaticResource ToolIconButton}" ToolTip="Employee Portal - Deploy the employee services portal" AutomationProperties.Name="Employee Portal">
+                        <Grid><TextBlock Text="&#xE716;" FontFamily="{StaticResource IconFont}" FontSize="24" Foreground="#F5A524" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+                    </Button>
+                </WrapPanel>
             </StackPanel>
-        </Grid>
+        </WrapPanel>
         </ScrollViewer>
 
-        <Grid Grid.Row="5" Margin="0,12,0,0">
+        <Grid Grid.Row="6" Margin="0,12,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
@@ -741,6 +751,12 @@ $ResultsTitle = $window.FindName("ResultsTitle")
 $ResultsPanel = $window.FindName("ResultsPanel")
 $SearchProgress = $window.FindName("SearchProgress")
 $UpdateAvailableButton = $window.FindName("UpdateAvailableButton")
+$LockoutCard = $window.FindName("LockoutCard")
+$LockoutTitle = $window.FindName("LockoutTitle")
+$LockoutPanel = $window.FindName("LockoutPanel")
+$LockoutOpenButton = $window.FindName("LockoutOpenButton")
+$LockoutBadge = $window.FindName("LockoutBadge")
+$LockoutBadgeText = $window.FindName("LockoutBadgeText")
 
 $buttonMap = @{
     ADLockoutMonitor = $window.FindName("ADLockoutMonitorButton")
@@ -913,7 +929,8 @@ function Invoke-DashboardSearchRead {
 
 function Add-DashboardResultRow {
     # One result card: glyph, title, detail line and the action buttons ($Actions = @{ Label; Tool; Query }).
-    param([string]$Glyph, [string]$Accent, [string]$Title, [string]$Detail, [object[]]$Actions, [string]$DetailColor = '#969696')
+    param([string]$Glyph, [string]$Accent, [string]$Title, [string]$Detail, [object[]]$Actions, [string]$DetailColor = '#969696', [Windows.Controls.Panel]$Panel)
+    if (-not $Panel) { $Panel = $ResultsPanel }
     $converter = [System.Windows.Media.BrushConverter]::new()
     $card = New-Object Windows.Controls.Border
     $card.Background = $converter.ConvertFromString('#383838'); $card.CornerRadius = [Windows.CornerRadius]::new(8)
@@ -948,13 +965,14 @@ function Add-DashboardResultRow {
         $button.Add_Click({
             param($sender, $eventArgs)
             $tool = [string]$sender.Tag.Tool
+            if ($tool -eq 'Unlock') { Start-DashboardUnlock -Sam ([string]$sender.Tag.Query); return }
             Invoke-Tool -RelativePath $script:DashboardToolPaths[$tool] -ToolKey $tool -Query ([string]$sender.Tag.Query)
         })
         [void]$buttons.Children.Add($button)
     }
     [void]$grid.Children.Add($buttons)
     $card.Child = $grid
-    [void]$ResultsPanel.Children.Add($card)
+    [void]$Panel.Children.Add($card)
 }
 
 function Show-DashboardSearchResults {
@@ -972,8 +990,9 @@ function Show-DashboardSearchResults {
             $count++
             $title = if ($user.Display) { '{0}  ({1})' -f $user.Display, $user.Sam } else { $user.Sam }
             $state = @($(if ($user.Locked) { 'LOCKED OUT' } elseif ($user.Enabled) { 'Enabled' } else { 'Disabled' }), $user.Department, $user.Mail, $user.Ou) | Where-Object { $_ }
-            Add-DashboardResultRow -Glyph ([string][char]0xE77B) -Accent $(if ($user.Locked) { '#FF7878' } else { '#F5A524' }) -Title $title -Detail ($state -join '  |  ') -DetailColor $(if ($user.Locked) { '#FF7878' } else { '#969696' }) -Actions @(
-                @{ Label = 'AD TOOLS'; Tool = 'ADTools'; Query = $user.Sam })
+            $userActions = @(@{ Label = 'AD TOOLS'; Tool = 'ADTools'; Query = $user.Sam })
+            if ($user.Locked) { $userActions = @(@{ Label = 'UNLOCK'; Tool = 'Unlock'; Query = $user.Sam }) + $userActions }
+            Add-DashboardResultRow -Glyph ([string][char]0xE77B) -Accent $(if ($user.Locked) { '#FF7878' } else { '#F5A524' }) -Title $title -Detail ($state -join '  |  ') -DetailColor $(if ($user.Locked) { '#FF7878' } else { '#969696' }) -Actions $userActions
         }
     }
     $ResultsTitle.Text = if ($count -eq 0) { "No directory match for '$Query'." } else { "$count match(es) for '$Query'" }
@@ -1040,6 +1059,148 @@ $SearchBox.Add_KeyDown({
     elseif ($eventArgs.Key -eq 'Escape') { $eventArgs.Handled = $true; Clear-DashboardSearch }
 })
 $window.Add_ContentRendered({ $SearchBox.Focus() | Out-Null })
+# ---------------------------------------------------------------------
+# Unlock and lockout alerts: the AD Lockout Monitor Agent publishes the accounts it sees locked out.
+# The dashboard shows them in a red card (and a badge on the monitor icon) with an UNLOCK button, and
+# search results offer UNLOCK for any locked user. The unlock uses the signed-in AD session, verifies the
+# result and writes the same unlock audit log as the Console.
+# ---------------------------------------------------------------------
+$script:DashboardUnlockState = @{ Operation = $null }
+$script:UnlockedSams = @{}
+$script:LockoutSignature = $null
+$script:LockoutFirstRead = $true
+$script:LockoutRuntimeRoot = Join-Path $env:LOCALAPPDATA 'EssilorLuxotticaSupportTools\ADLockoutMonitor'
+
+function Invoke-DashboardUnlockRead {
+    param($Request, $Progress)
+    $ErrorActionPreference = 'Stop'
+    Import-Module -Name $Request.ModulePath -Force -ErrorAction Stop
+    Import-Module -Name $Request.ConsoleModulePath -Force -ErrorAction Stop
+    $context = Connect-SupportToolsAdEnvironment -Profile $Request.Profile -Credential $Request.Credential
+    try {
+        $found = @(Invoke-SupportToolsAdCommand -Context $context -Command 'Get-ADUser' -Parameters @{
+            LDAPFilter = "(samaccountname=$($Request.SamFilter))"; Properties = @('LockedOut', 'DistinguishedName', 'ObjectGUID') })
+        if ($found.Count -ne 1) { throw "Account '$($Request.Sam)' was not found (or is ambiguous)." }
+        $user = $found[0]
+        $failure = $null; $verified = $false
+        try {
+            # Unlocking an account is writing lockoutTime = 0.
+            $null = Invoke-SupportToolsAdCommand -Context $context -Command 'Set-ADObject' -Parameters @{ Identity = [string]$user.DistinguishedName; Replace = @{ lockoutTime = 0 } }
+            $after = @(Invoke-SupportToolsAdCommand -Context $context -Command 'Get-ADUser' -Parameters @{ Identity = [string]$user.DistinguishedName; Properties = @('LockedOut') })
+            $verified = ($after.Count -eq 1) -and (-not [bool]$after[0].LockedOut)
+            if (-not $verified) { $failure = 'The unlock completed but the account still reads as locked out (replication may take a moment).' }
+        }
+        catch { $failure = $_.Exception.Message }
+        try {
+            Write-ADLockoutUnlockAuditEntry -RuntimeRoot $Request.RuntimeRoot -TargetSamAccountName $Request.Sam -TargetObjectGuid ([string]$user.ObjectGUID) `
+                -TargetDistinguishedName ([string]$user.DistinguishedName) -PerformedByAccount $Request.Operator -ConsoleUser ([Environment]::UserName) `
+                -Result $(if ($verified) { 'Success' } else { 'Failed' }) -ErrorMessage $failure -PostUnlockConfirmedUnlocked $verified
+        } catch { }
+        return [pscustomobject]@{ Sam = $Request.Sam; Success = $verified; Error = $failure }
+    }
+    finally { Disconnect-SupportToolsAdEnvironment $context }
+}
+
+function Start-DashboardUnlock {
+    param([string]$Sam)
+    if ([string]::IsNullOrWhiteSpace($Sam)) { return }
+    $session = Get-SupportToolsSession
+    if (-not $session) { $StatusText.Text = 'Sign in to an AD environment to unlock accounts.'; return }
+    if ($script:DashboardUnlockState.Operation) { $StatusText.Text = 'Another unlock is still running.'; return }
+    $answer = [Windows.MessageBox]::Show($window, "Unlock the account '$Sam'?`n`nThe action is recorded in the unlock audit log.", 'Unlock account', [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Question)
+    if ($answer -ne [Windows.MessageBoxResult]::Yes) { return }
+    $StatusText.Text = "Unlocking $Sam..."
+    $operator = if ($session.Credential) { [string]$session.Credential.UserName } else { [Environment]::UserName }
+    $request = @{
+        Sam = $Sam; SamFilter = (ConvertTo-DashboardLdapValue $Sam); Profile = $session.Profile; Credential = $session.Credential; Operator = $operator
+        RuntimeRoot = $script:LockoutRuntimeRoot
+        ModulePath = (Join-Path $Global:ToolRoot 'Core\SupportTools.JumpServer.psm1')
+        ConsoleModulePath = (Join-Path $Global:ToolRoot 'ADLockoutMonitor\Modules\ADLockoutMonitor.Console.psm1')
+    }
+    try {
+        $null = Start-SupportToolsBackgroundRead -Dispatcher $window.Dispatcher -State $script:DashboardUnlockState `
+            -Worker ${function:Invoke-DashboardUnlockRead} -Arguments @($request) -Context $Sam `
+            -OnSuccess {
+                param($Result, $Context)
+                $outcome = @($Result)[0]
+                if ($outcome -and $outcome.Success) {
+                    $script:UnlockedSams[$Context.ToLowerInvariant()] = [datetime]::UtcNow
+                    $StatusText.Text = "Unlocked $Context."
+                    Update-DashboardLockouts
+                    if ($SearchBox.Text.Trim().Length -ge 2 -and $ResultsCard.Visibility -eq [Windows.Visibility]::Visible) { Start-DashboardSearch }
+                }
+                else {
+                    $StatusText.Text = "Could not unlock $Context."
+                    Show-Message ("Could not unlock '$Context':`n" + $(if ($outcome) { $outcome.Error } else { 'No result.' })) 'Unlock account' 'Error'
+                }
+            } `
+            -OnError {
+                param($Failure, $Context)
+                $message = Get-SupportToolsErrorMessage -ErrorRecord $Failure
+                Write-SupportToolsLog -Level Warning -Message "Dashboard unlock failed: $message"
+                $StatusText.Text = "Could not unlock $Context."
+                Show-Message ("Could not unlock '$Context':`n$message") 'Unlock account' 'Error'
+            }
+    }
+    catch { $StatusText.Text = "Could not unlock $Sam`: $($_.Exception.Message)" }
+}
+
+function Update-DashboardLockouts {
+    # Reads the Agent's published state (small local files). Silent when the Agent is not running.
+    try {
+        $healthPath = Join-Path $script:LockoutRuntimeRoot 'agent-health.json'
+        $statePath = Join-Path $script:LockoutRuntimeRoot 'current-lockouts.json'
+        if (-not ((Test-Path -LiteralPath $healthPath) -and (Test-Path -LiteralPath $statePath))) { $items = @() }
+        else {
+            $health = Get-Content -LiteralPath $healthPath -Raw | ConvertFrom-Json
+            $fresh = $health.LastHeartbeatUtc -and (([datetime]::UtcNow - ([datetime]$health.LastHeartbeatUtc).ToUniversalTime()).TotalMinutes -lt 10)
+            $items = if ($fresh) { @((Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json).Items) } else { @() }
+        }
+    }
+    catch { return }
+    foreach ($key in @($script:UnlockedSams.Keys)) { if (([datetime]::UtcNow - $script:UnlockedSams[$key]).TotalMinutes -gt 3) { $script:UnlockedSams.Remove($key) } }
+    $items = @($items | Where-Object { $_ -and $_.SamAccountName -and -not $script:UnlockedSams.ContainsKey(([string]$_.SamAccountName).ToLowerInvariant()) } | Sort-Object { [string]$_.LockoutUtc } -Descending)
+    $signature = ($items | ForEach-Object { [string]$_.OccurrenceId }) -join ';'
+    if ($signature -eq $script:LockoutSignature) { return }
+    $previous = @{}; foreach ($id in @($script:LockoutSignature -split ';')) { if ($id) { $previous[$id] = $true } }
+    $script:LockoutSignature = $signature
+    $LockoutPanel.Children.Clear()
+    if ($items.Count -eq 0) {
+        $LockoutCard.Visibility = [Windows.Visibility]::Collapsed
+        $LockoutBadge.Visibility = [Windows.Visibility]::Collapsed
+        $script:LockoutFirstRead = $false
+        return
+    }
+    $LockoutTitle.Text = if ($items.Count -eq 1) { '1 account locked out (AD Lockout Monitor)' } else { "$($items.Count) accounts locked out (AD Lockout Monitor)" }
+    $LockoutBadgeText.Text = [string]$items.Count
+    $LockoutBadge.Visibility = [Windows.Visibility]::Visible
+    $LockoutCard.Visibility = [Windows.Visibility]::Visible
+    $newOnes = @()
+    foreach ($item in ($items | Select-Object -First 25)) {
+        $name = if ($item.Name -and $item.Name -ne $item.SamAccountName) { '{0}  ({1})' -f $item.Name, $item.SamAccountName } else { [string]$item.SamAccountName }
+        $age = ''
+        try { $span = [datetime]::UtcNow - ([datetime]$item.LockoutUtc).ToUniversalTime(); $age = if ($span.TotalHours -ge 1) { 'locked {0}h {1}m ago' -f [int]$span.Hours + 24 * [int]$span.Days, $span.Minutes } else { 'locked {0}m ago' -f [int][math]::Max(0, [math]::Floor($span.TotalMinutes)) } } catch { }
+        $ou = ''
+        $ouParts = @(([string]$item.DistinguishedName -split ',(?=(?:OU|CN)=)') | Where-Object { $_ -like 'OU=*' } | ForEach-Object { $_.Substring(3) })
+        if ($ouParts.Count) { $ou = ($ouParts | Select-Object -First 3) -join ' / ' }
+        $detail = (@($age, [string]$item.Tier, $ou) | Where-Object { $_ }) -join '  |  '
+        Add-DashboardResultRow -Panel $LockoutPanel -Glyph ([string][char]0xE72E) -Accent '#FF7878' -Title $name -Detail $detail -DetailColor '#C99A9A' -Actions @(
+            @{ Label = 'UNLOCK'; Tool = 'Unlock'; Query = [string]$item.SamAccountName }, @{ Label = 'AD TOOLS'; Tool = 'ADTools'; Query = [string]$item.SamAccountName })
+        if (-not $previous.ContainsKey([string]$item.OccurrenceId)) { $newOnes += [string]$item.SamAccountName }
+    }
+    if ($newOnes.Count -gt 0 -and -not $script:LockoutFirstRead) { $StatusText.Text = 'New lockout: ' + ($newOnes -join ', ') }
+    $script:LockoutFirstRead = $false
+}
+
+$LockoutOpenButton.Add_Click({ $ADLockoutMonitorButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)) })
+$script:LockoutTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:LockoutTimer.Interval = [TimeSpan]::FromSeconds(15)
+$script:LockoutTimer.Add_Tick({ Update-DashboardLockouts })
+$window.Add_ContentRendered({
+    if ($script:LockoutTimer.IsEnabled) { return }
+    $script:LockoutTimer.Start()
+    Update-DashboardLockouts
+})
 
 # ---------------------------------------------------------------------
 # Update notice: a light background check of the update source (shared folder or GitHub Releases) shows
@@ -1099,7 +1260,7 @@ $Global:ChildPids.Clear()
     $window.Close()
 })
 
-$window.Add_Closing({ Stop-SupportToolsBackgroundRead -State $script:DashboardReadState; if ($script:DashboardSearchState) { Stop-SupportToolsBackgroundRead -State $script:DashboardSearchState }; if ($script:UpdateCheckState) { Stop-SupportToolsBackgroundRead -State $script:UpdateCheckState }; if ($script:UpdateCheckTimer) { $script:UpdateCheckTimer.Stop() } })
+$window.Add_Closing({ Stop-SupportToolsBackgroundRead -State $script:DashboardReadState; if ($script:DashboardSearchState) { Stop-SupportToolsBackgroundRead -State $script:DashboardSearchState }; if ($script:UpdateCheckState) { Stop-SupportToolsBackgroundRead -State $script:UpdateCheckState }; if ($script:UpdateCheckTimer) { $script:UpdateCheckTimer.Stop() }; if ($script:LockoutTimer) { $script:LockoutTimer.Stop() }; if ($script:DashboardUnlockState) { Stop-SupportToolsBackgroundRead -State $script:DashboardUnlockState } })
 $window.Add_Closed({
 $Global:ChildPids.Clear()
 })
