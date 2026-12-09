@@ -1,0 +1,39 @@
+# Local runtime state and generated output
+tmp/
+output/
+
+# Local driver packages and installer payloads
+CorePackages/
+
+# Editor and agent-local metadata
+.claude/
+.codex/
+
+# PowerShell and application logs
+*.log
+*.tmp
+*.bak
+
+# Local configuration and exported data
+config.json
+*.settings.json
+occurrences.json
+notifications.json
+health.json
+deployment-manifest.json
+*.bak*
+*.csv
+
+# Bundled third-party/runtime binaries and local catalogs
+Labzilla/teraterm/
+ScreenConnect/*.exe
+PrinterManagement/Data/
+
+# Windows shell shortcuts
+*.lnk
+
+# Large packages and internal deployment records (never published)
+*.7z
+EmployeePortal.7z
+ADLockoutMonitor/Docs/
+*.lock

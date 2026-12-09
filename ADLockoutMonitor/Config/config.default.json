@@ -1,0 +1,27 @@
+{
+  "SchemaVersion": 1,
+  "ConfigurationRevision": 1,
+  "PollingIntervalSeconds": 60,
+  "UnlockEnabled": false,
+  "BrowseRootIds": [
+    "e8094c80-8e40-414c-971b-c6c1c27ab505"
+  ],
+  "MonitoringRules": [],
+  "NotificationProviders": [
+    {
+      "ProviderId": "dry-run",
+      "Type": "DryRun",
+      "Enabled": true
+    },
+    {
+      "ProviderId": "email",
+      "Type": "Email",
+      "Enabled": false,
+      "Reason": "Configured with the internal relay but not yet approved to send.",
+      "SmtpServer": "mail.intranet.essilor.ca",
+      "SmtpPort": 25,
+      "UseTls": false,
+      "FromAddress": "ad-lockout-monitor@essilorluxottica.ca"
+    }
+  ]
+}

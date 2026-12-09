@@ -1,0 +1,92 @@
+name: Publish release
+
+# Builds, tests and publishes the application files of EssilorLuxottica Support Tools as a GitHub Release.
+# Installed copies read the channel:
+#   https://github.com/<account>/<repo>/releases/latest/download
+# (set it once in the updater: SAVE SOURCE). The updater mirrors latest.json, the manifest and the package
+# into a local cache and runs the same SHA-256 / managed-path / version checks as for a shared folder.
+#
+# Printer drivers and vendor installers are NOT part of this release; they keep coming from the company feed.
+#
+# To publish: Actions > "Publish release" > Run workflow > version (for example 1.2.0), or push a tag v1.2.0.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish (for example 1.2.0). Must be higher than the last release.'
+        required: true
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: v
+        run: |
+          $v = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.version }}' } else { '${{ github.ref_name }}'.TrimStart('v') }
+          $v = $v.Trim()
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version: '$v'" }
+          "version=$v" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Check syntax of every script
+        run: |
+          $failed = 0
+          Get-ChildItem -Recurse -File -Include *.ps1, *.psm1 | Where-Object { $_.FullName -notmatch '\\(tmp|output|\.git)\\' } | ForEach-Object {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { $failed++; Write-Host "SYNTAX: $($_.FullName)"; $errors | ForEach-Object { Write-Host "  $($_.Message) (line $($_.Extent.StartLineNumber))" } }
+          }
+          if ($failed) { throw "$failed script(s) have syntax errors." }
+
+      - name: Offline tests
+        run: |
+          foreach ($test in 'Distribution', 'Session', 'JumpServer', 'DashboardSearch') {
+            & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File ".\Tests\Invoke-${test}Tests.ps1"
+            if ($LASTEXITCODE -ne 0) { throw "Test failed: $test" }
+          }
+
+      - name: Previous release manifest (for the delta package)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory previous -Force | Out-Null
+          gh release download --pattern files.json --dir previous 2>$null
+          $global:LASTEXITCODE = 0
+
+      - name: Build application package
+        run: |
+          $v = '${{ steps.v.outputs.version }}'
+          $arguments = @{ Version = $v; Output = (Join-Path $PWD 'feed'); ApplicationOnly = $true }
+          if (Test-Path .\previous\files.json) { $arguments.BaselineManifest = (Join-Path $PWD 'previous\files.json') }
+          .\Tools\Build-SupportToolsRelease.ps1 @arguments
+          # GitHub Release assets are flat: the updater fetches each file by its name.
+          New-Item -ItemType Directory assets -Force | Out-Null
+          Copy-Item feed\latest.json assets\
+          Get-ChildItem feed\releases -Recurse -File | ForEach-Object { Copy-Item $_.FullName assets\ -Force }
+          Get-ChildItem assets | Format-Table Name, Length
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.v.outputs.version }}'
+          $ErrorActionPreference = 'Continue'
+          $files = Get-ChildItem assets -File | ForEach-Object { $_.FullName }
+          gh release create "v$v" @files --title "Support Tools $v" --generate-notes --target "${{ github.sha }}" --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create the release.' }

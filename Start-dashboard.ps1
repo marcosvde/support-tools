@@ -1,0 +1,1178 @@
+﻿# =====================================================================
+# Start-dashboard.ps1
+# EssilorLuxottica Support Tools - Portable dashboard
+# =====================================================================
+
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class Win32 {
+    [DllImport("user32.dll")] public static extern int ShowWindow(int hwnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("kernel32.dll")] public static extern int GetConsoleWindow();
+}
+"@
+[Win32]::ShowWindow([Win32]::GetConsoleWindow(), 0)
+
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName System.Windows.Forms
+
+$Global:ToolRoot = $PSScriptRoot
+$Global:ChildPids = New-Object System.Collections.Generic.List[Int32]
+
+$corePathModule = Join-Path $Global:ToolRoot 'Core\SupportTools.Paths.psm1'
+$coreLoggingModule = Join-Path $Global:ToolRoot 'Core\SupportTools.Logging.psm1'
+$coreErrorsModule = Join-Path $Global:ToolRoot 'Core\SupportTools.Errors.psm1'
+$coreDiagnosticsModule = Join-Path $Global:ToolRoot 'Core\SupportTools.Diagnostics.psm1'
+Import-Module -Name $corePathModule -Force -ErrorAction Stop
+Import-Module -Name $coreLoggingModule -Force -ErrorAction Stop
+Import-Module -Name $coreErrorsModule -Force -ErrorAction Stop
+Import-Module -Name $coreDiagnosticsModule -Force -ErrorAction Stop
+Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Background.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.JumpServer.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Session.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Distribution.psm1') -ErrorAction Stop
+Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.AdSession.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Graph.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.GraphAuthentication.psm1') -ErrorAction Stop
+# Union of the read-only Microsoft Graph permissions used by the tools, requested once.
+$Global:MicrosoftScopes = @('Device.Read.All', 'DeviceManagementManagedDevices.Read.All', 'User.Read.All')
+$script:DashboardReadState = @{ Operation = $null }
+$Global:SupportToolsEnvironment = Get-SupportToolsEnvironment -Root $Global:ToolRoot
+
+$Global:Tools = @(
+    @{ Key = "ADTools"; RequiresDirectory = $true; Label = "AD Tools"; Category = "Identity & AD"; Path = "ADTools\ADTools_GUI.ps1"; Description = "Manage AD users and computers" },
+    @{ Key = "LAPS"; RequiresDirectory = $true; Label = "LAPS Lookup"; Category = "Identity & AD"; Path = "LAPSLookup\LAPSLookup_GUI.ps1"; Description = "Retrieve local admin passwords" },
+    @{ Key = "ADLockoutMonitor"; RequiresDirectory = $true; Label = "AD Lockout Monitor"; Category = "Identity & AD"; Path = "ADLockoutMonitor\ADLockoutMonitor_Console.ps1"; Description = "Monitor lockouts and Agent health" },
+    @{ Key = "RemoveApps"; Label = "Remove Apps"; Category = "Device Support"; Path = "RemoveApps\RemoveApps_GUI.ps1"; Description = "Remove built-in Windows apps" },
+    @{ Key = "ScreenConnect"; Label = "ScreenConnect"; Category = "Device Support"; Path = "ScreenConnect\InstallScreenConnect_GUI.ps1"; Description = "Deploy the remote support client" },
+    @{ Key = "GlobalProtect"; RequiresDirectory = $true; Label = "GlobalProtect Portal"; Category = "Device Support"; Path = "GlobalProtect\UpdateGlobalProtectPortal_GUI.ps1"; Description = "Update VPN portal settings" },
+    @{ Key = "PrinterManagement"; RequiresDirectory = $true; Label = "Printer Management"; Category = "Device Support"; Path = "PrinterManagement\PrinterManagement_Remote_GUI.ps1"; Description = "Inventory, install, and manage printers" },
+    @{ Key = "NetworkDrives"; Label = "Network Drives"; Category = "Device Support"; Path = "NetworkDrives\NetworkDrives_GUI.ps1"; Description = "List the console user's saved network drives" },
+    @{ Key = "Labzilla"; RequiresDirectory = $true; Label = "Install Labzilla"; Category = "Installers"; Path = "Labzilla\InstallLabzilla_GUI.ps1"; Description = "Deploy Labzilla tools and shortcuts" },
+    @{ Key = "EmployeePortal"; RequiresDirectory = $true; Label = "Employee Portal"; Category = "Installers"; Path = "EmployeePortal\EmployeePortal_GUI.ps1"; Description = "Deploy the employee services portal" }
+)
+
+function Get-ToolPath {
+    param([Parameter(Mandatory)][string]$RelativePath)
+    return Get-SupportToolPath -Root $Global:ToolRoot -RelativePath $RelativePath
+}
+
+function Invoke-DashboardDiagnosticRead {
+    param($Request, $Progress)
+    $ErrorActionPreference = 'Stop'
+    Import-Module -Name $Request.ModulePath -Force -ErrorAction Stop
+    Get-SupportToolsDiagnosticReport -Root $Request.Root -Tools $Request.Tools
+}
+
+function Start-DashboardDiagnostics {
+    if ($script:DashboardReadState.Operation) { return }
+    $DiagnosticsButton.IsEnabled = $false
+    $DiagnosticsProgress.Visibility = [System.Windows.Visibility]::Visible
+    $StatusText.Text = 'Running read-only diagnostics...'
+    $request = @{ Root = $Global:ToolRoot; Tools = @($Global:Tools); ModulePath = $coreDiagnosticsModule }
+    try {
+        $null = Start-SupportToolsBackgroundRead -Dispatcher $window.Dispatcher -State $script:DashboardReadState `
+            -Worker ${function:Invoke-DashboardDiagnosticRead} -Arguments @($request) `
+            -OnSuccess {
+                param($Report, $Context)
+                $lines = @($Report | ForEach-Object {
+                    '[{0}] {1}: {2}' -f $_.Status.ToUpperInvariant(), $_.Name, $_.Details
+                })
+                $StatusText.Text = 'Read-only diagnostics completed.'
+                $DiagnosticsProgress.Visibility = [System.Windows.Visibility]::Collapsed
+                Show-Message ($lines -join [Environment]::NewLine) 'Dashboard Diagnostics' 'Information'
+            } -OnError {
+                param($Failure, $Context)
+                $message = Get-SupportToolsErrorMessage -ErrorRecord $Failure
+                Write-SupportToolsLog -Level Error -Message "Dashboard diagnostics failed: $message"
+                $StatusText.Text = 'Read-only diagnostics failed.'
+                $DiagnosticsProgress.Visibility = [System.Windows.Visibility]::Collapsed
+                Show-Message "Diagnostics failed:`n$message" 'Dashboard Diagnostics' 'Error'
+            } -OnFinished {
+                param($Context)
+                $DiagnosticsButton.IsEnabled = $true
+                $DiagnosticsProgress.Visibility = [System.Windows.Visibility]::Collapsed
+            }
+    }
+    catch {
+        $DiagnosticsButton.IsEnabled = $true
+        $DiagnosticsProgress.Visibility = [System.Windows.Visibility]::Collapsed
+        $message = Get-SupportToolsErrorMessage -ErrorRecord $_
+        Write-SupportToolsLog -Level Error -Message "Dashboard diagnostics failed: $message"
+        $StatusText.Text = 'Read-only diagnostics failed.'
+        Show-Message "Diagnostics failed:`n$message" 'Dashboard Diagnostics' 'Error'
+    }
+}
+
+function Show-Message {
+    param(
+        [string]$Message,
+        [string]$Title = "EssilorLuxottica Support Tools",
+        [string]$Icon = "Information"
+    )
+
+    if ($script:window) {
+        [System.Windows.MessageBox]::Show(
+            $script:window,
+            $Message,
+            $Title,
+            [System.Windows.MessageBoxButton]::OK,
+            [System.Windows.MessageBoxImage]::$Icon
+        ) | Out-Null
+    }
+    else {
+        [System.Windows.MessageBox]::Show(
+            $Message,
+            $Title,
+            [System.Windows.MessageBoxButton]::OK,
+            [System.Windows.MessageBoxImage]::$Icon
+        ) | Out-Null
+    }
+}
+
+function Set-ProcessWindowForeground {
+    param([Parameter(Mandatory)][System.Diagnostics.Process]$Process)
+
+    for ($i = 0; $i -lt 30; $i++) {
+        try {
+            $Process.Refresh()
+            if ($Process.HasExited) { return }
+            if ($Process.MainWindowHandle -ne [IntPtr]::Zero) {
+                [Win32]::ShowWindow($Process.MainWindowHandle.ToInt32(), 9) | Out-Null
+                [Win32]::SetForegroundWindow($Process.MainWindowHandle) | Out-Null
+                return
+            }
+        }
+        catch {
+            return
+        }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
+function Update-DashboardEnvironment {
+    if (-not $EnvironmentText) { return }
+    $session = Get-SupportToolsSession
+    if ($session) {
+        $route = if ($session.Profile.JumpServer) { "via $($session.Profile.JumpServer)" } else { 'direct' }
+        $EnvironmentText.Text = "AD: {0} | {1}" -f $session.Profile.Name, $session.Credential.UserName
+        $EnvironmentText.ToolTip = "AD environment: {0}`nDomain controller: {1} ({2})`nUser: {3}" -f $session.Profile.Name, $session.Profile.DomainController, $route, $session.Credential.UserName
+        $EnvironmentText.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#7FB8F5')
+        $EnvironmentButton.Content = 'CHANGE'
+        $SignOutButton.Visibility = [System.Windows.Visibility]::Visible
+    }
+    else {
+        $EnvironmentText.Text = 'AD: not signed in'
+        $EnvironmentText.ToolTip = 'AD environment not signed in. AD tools will ask for it when opened.'
+        $EnvironmentText.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#F5A524')
+        $EnvironmentButton.Content = 'SIGN IN'
+        $SignOutButton.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+}
+
+function Request-DashboardEnvironment {
+    # Shows the environment selector; on success the sign-in is shared with every tool started afterwards.
+    $context = Show-SupportToolsJumpServerDialog -ToolName 'Support Tools'
+    if (-not $context) { return $false }
+    Publish-SupportToolsSession -Context $context
+    # Tools open their own jump server sessions; the dashboard only keeps the validated sign-in.
+    Disconnect-SupportToolsAdEnvironment $context
+    Update-DashboardEnvironment
+    if ($StatusText) { $StatusText.Text = "Signed in to $($context.Profile.Name)." }
+    return $true
+}
+
+$script:DashboardMicrosoftAccount = $null
+function Get-DashboardMicrosoftAccount {
+    # Account returned by the background sign-in. The dashboard never loads the Graph module
+    # on its UI thread (that froze the window for ~5 s); the token cache is shared with the tools.
+    return $script:DashboardMicrosoftAccount
+}
+
+function Update-DashboardMicrosoft {
+    param([string]$Problem)
+    if (-not $MicrosoftText) { return }
+    $account = Get-DashboardMicrosoftAccount
+    $converter = [System.Windows.Media.BrushConverter]::new()
+    if ($account) {
+        $MicrosoftText.Text = "Microsoft: $account"
+        $MicrosoftText.ToolTip = "Microsoft (Entra ID / Intune): $account`nTools reuse this session."
+        $MicrosoftText.Foreground = $converter.ConvertFromString('#7FB8F5')
+        $MicrosoftButton.Visibility = [System.Windows.Visibility]::Collapsed
+        $MicrosoftSignOutButton.Visibility = [System.Windows.Visibility]::Visible
+    }
+    else {
+        $MicrosoftText.Text = if ($Problem) { "Microsoft: $Problem" } else { 'Microsoft: not signed in' }
+        $MicrosoftText.ToolTip = if ($Problem) { "Microsoft (Entra ID / Intune): $Problem" } else { 'Microsoft (Entra ID / Intune) not signed in. Tools will ask when needed.' }
+        $MicrosoftText.Foreground = $converter.ConvertFromString($(if ($Problem) { '#FF7878' } else { '#F5A524' }))
+        $MicrosoftButton.Visibility = [System.Windows.Visibility]::Visible
+        $MicrosoftSignOutButton.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+}
+
+function Request-DashboardMicrosoftSignIn {
+    # Same owned sign-in flow the tools use; tools then reuse the cached session.
+    if (Test-SupportToolsGraphSignInActive -Owner $window) { return }
+    $MicrosoftButton.IsEnabled = $false
+    $problem = $null
+    $StatusText.Text = 'Signing in to Microsoft (Entra ID / Intune)...'
+    $MicrosoftText.Text = 'Microsoft: signing in...'
+    try {
+        # Module load, cached-session reuse and any login all run in the background; the
+        # dashboard stays usable (-PreserveOwnerContent) while it happens.
+        $result = Invoke-SupportToolsGraphSignIn -Owner $window -GraphModulePath (Join-Path $Global:ToolRoot 'Core\SupportTools.Graph.psm1') -Scopes $Global:MicrosoftScopes -BackgroundOnly -PreserveOwnerContent
+        $script:DashboardMicrosoftAccount = [string]$result.Account
+        $StatusText.Text = 'Signed in to Microsoft. Tools will reuse this session.'
+    }
+    catch [System.OperationCanceledException] {
+        $StatusText.Text = 'Microsoft sign-in cancelled.'
+    }
+    catch {
+        $message = Get-SupportToolsErrorMessage -ErrorRecord $_
+        Write-SupportToolsLog -Level Error -Message "Dashboard Microsoft sign-in failed: $message"
+        $problem = if ($message -like 'Missing Microsoft Graph*') { $message } else { 'sign-in failed. See the status line.' }
+        $StatusText.Text = "Microsoft sign-in failed: $message"
+    }
+    finally {
+        $MicrosoftButton.IsEnabled = $true
+        Update-DashboardMicrosoft -Problem $problem
+    }
+}
+
+function Update-DashboardAdmin {
+    if (-not $AdminText) { return }
+    $names = @{}
+    foreach ($type in 'AD2', 'AD3') {
+        $credential = Get-SupportToolsAdminCredential -Type $type
+        $names[$type] = if ($credential) { $credential.UserName } else { $null }
+    }
+    $text = foreach ($type in 'AD2', 'AD3') { if ($names[$type]) { "{0}: {1}" -f $type, $names[$type] } else { "{0}: -" -f $type } }
+    $AdminText.Text = $text -join ' | '
+    $AdminText.ToolTip = "Administrative accounts shared with the tools opened from now on.`nAD2: $(if ($names.AD2) { $names.AD2 } else { 'not signed in' })`nAD3: $(if ($names.AD3) { $names.AD3 } else { 'not signed in' })"
+    $signedIn = [bool]($names.AD2 -or $names.AD3)
+    $AdminText.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($(if ($signedIn) { '#7FB8F5' } else { '#F5A524' }))
+    $AdminAD2Button.Content = if ($names.AD2) { 'AD2 CHANGE' } else { 'AD2 LOGIN' }
+    $AdminAD3Button.Content = if ($names.AD3) { 'AD3 CHANGE' } else { 'AD3 LOGIN' }
+    $AdminSignOutButton.Visibility = if ($signedIn) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+}
+
+function Request-DashboardAdminSignIn {
+    # Asks once for the AD2 / AD3 account, checks it against the domain controller (the same
+    # direct ADWS route LAPS and the other tools use) and shares it with the tools opened afterwards.
+    param([Parameter(Mandatory)][ValidateSet('AD2', 'AD3')][string]$Type, [switch]$Silent)
+    $saved = Get-SupportToolsSavedAdminCredential -Type $Type
+    $remember = $true
+    if ($Silent -and $saved) { $credential = $saved }
+    else {
+        # The remembered account (if any) is prefilled; the box decides whether it stays remembered.
+        $answer = Show-SupportToolsAdminCredentialDialog -Type $Type -Saved $saved -Owner $window
+        if (-not $answer) { $StatusText.Text = "$Type sign-in cancelled."; return $false }
+        $credential = $answer.Credential
+        $remember = $answer.Remember
+    }
+    $session = Get-SupportToolsSession
+    $server = if ($session) { $session.Profile.DomainController } else { 'ELCORP.GROUP' }
+    $StatusText.Text = "Checking $Type account on $server..."
+    $window.Cursor = [System.Windows.Input.Cursors]::Wait
+    $window.Dispatcher.Invoke([Action] {}, [System.Windows.Threading.DispatcherPriority]::Background)
+    try {
+        $context = Connect-SupportToolsAdEnvironment -Profile ([pscustomobject]@{ Name = $Type; JumpServer = ''; DomainController = $server }) -Credential $credential
+        Disconnect-SupportToolsAdEnvironment $context
+        Publish-SupportToolsAdminCredential -Type $Type -Credential $credential
+        # Remember (or forget) only after the domain accepted the account.
+        try {
+            if ($remember) { Save-SupportToolsSavedAdminCredential -Type $Type -Credential $credential }
+            else { Remove-SupportToolsSavedAdminCredential -Type $Type }
+        } catch { Write-SupportToolsLog -Level Warning -Message "Dashboard could not update the remembered $Type account: $($_.Exception.Message)" }
+        $StatusText.Text = "$Type signed in as $($credential.UserName)" + $(if ($remember) { ' (remembered).' } else { '.' }) + ' Tools opened from now on will use it.'
+        return $true
+    }
+    catch {
+        $message = Get-SupportToolsErrorMessage -ErrorRecord $_
+        Write-SupportToolsLog -Level Warning -Message "Dashboard $Type sign-in failed: $message"
+        # A remembered account the domain refuses is forgotten, so it cannot lock the account out.
+        if ($Silent -and $saved -and $message -match '(?i)password|credential|logon|authenticat|access is denied|rejected|locked') {
+            try { Remove-SupportToolsSavedAdminCredential -Type $Type } catch { }
+            $message += ' The remembered account was removed; sign in again.'
+        }
+        $StatusText.Text = "$Type sign-in failed for '$($credential.UserName)': $message"
+        return $false
+    }
+    finally {
+        $window.Cursor = $null
+        Update-DashboardAdmin
+    }
+}
+
+function Confirm-DashboardEnvironment {
+    param([Parameter(Mandatory)][string]$ToolKey)
+    $tool = $Global:Tools | Where-Object Key -eq $ToolKey | Select-Object -First 1
+    if (-not $tool -or -not $tool.ContainsKey('RequiresDirectory') -or -not $tool.RequiresDirectory) { return $true }
+    if (Get-SupportToolsSession) { return $true }
+    if (Request-DashboardEnvironment) { return $true }
+    if ($StatusText) { $StatusText.Text = "$($tool.Label) needs an environment sign-in. Opening was cancelled." }
+    return $false
+}
+
+function Invoke-Tool {
+    param(
+        [Parameter(Mandatory)][string]$RelativePath,
+        [Parameter(Mandatory)][string]$ToolKey,
+        [string]$Query = ''
+    )
+
+    $path = Get-ToolPath $RelativePath
+
+    if (-not (Test-Path -LiteralPath $path)) {
+        Show-Message "Script not found:`n$path" "Tool Missing" "Error"
+        Update-DashboardStatus
+        return
+    }
+    if (-not (Confirm-DashboardEnvironment -ToolKey $ToolKey)) { return }
+
+    try {
+        # The tool reads this once when it opens and searches it right away (single dashboard search).
+        if ($Query) { $env:SUPPORTTOOLS_QUERY = $Query }
+        $arguments = @(
+            "-NoProfile", "-STA",
+            "-File", "`"$path`""
+        )
+
+        $process = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden `
+            -ArgumentList $arguments `
+            -PassThru
+
+        if ($process) {
+            $Global:ChildPids.Add($process.Id)
+            Set-LastOpenedTool -ToolKey $ToolKey
+            $tool = $Global:Tools | Where-Object Key -eq $ToolKey | Select-Object -First 1
+            $StatusText.Text = "Opened $($tool.Label)."
+            Set-ProcessWindowForeground -Process $process
+        }
+        Remove-Item Env:SUPPORTTOOLS_QUERY -ErrorAction SilentlyContinue
+    }
+    catch {
+        Remove-Item Env:SUPPORTTOOLS_QUERY -ErrorAction SilentlyContinue
+        $message = Get-SupportToolsErrorMessage -ErrorRecord $_
+        Write-SupportToolsLog -Level Error -Message "Launch failed for '$path': $message"
+        Show-Message "Launch failed:`n$message" "Launch Error" "Error"
+    }
+}
+
+function Invoke-IndependentConsole {
+    param(
+        [Parameter(Mandatory)][string]$RelativePath,
+        [Parameter(Mandatory)][string]$ToolKey
+    )
+
+    $path = Get-ToolPath $RelativePath
+    if (-not (Test-Path -LiteralPath $path)) {
+        Show-Message "Script not found:`n$path" "Tool Missing" "Error"
+        Update-DashboardStatus
+        return
+    }
+    if (-not (Confirm-DashboardEnvironment -ToolKey $ToolKey)) { return }
+
+    try {
+        Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList @("-NoProfile", "-STA", "-File", "`"$path`"") | Out-Null
+        Set-LastOpenedTool -ToolKey $ToolKey
+        $StatusText.Text = "Opened AD Lockout Monitor Console. It remains independent when the dashboard closes."
+    }
+    catch {
+        $message = Get-SupportToolsErrorMessage -ErrorRecord $_
+        Write-SupportToolsLog -Level Error -Message "Independent console launch failed for '$path': $message"
+        Show-Message "Launch failed:`n$message" "Launch Error" "Error"
+    }
+}
+
+function Set-DashboardInitialBounds {
+    param($Window, $WorkArea)
+    if (-not $WorkArea) { $WorkArea = [Windows.SystemParameters]::WorkArea }
+    $Window.MinWidth = [Math]::Min($Window.MinWidth, $WorkArea.Width)
+    $Window.MinHeight = [Math]::Min($Window.MinHeight, $WorkArea.Height)
+    $Window.Width = [Math]::Min($Window.Width, $WorkArea.Width)
+    $Window.Height = [Math]::Min($Window.Height, $WorkArea.Height)
+}
+
+[xml]$xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="EssilorLuxottica Support Tools" Height="740" Width="1000"
+        MinHeight="560" MinWidth="780"
+        ResizeMode="CanResizeWithGrip" WindowStartupLocation="CenterScreen"
+        Background="#2B2B2B" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+    <Window.Resources>
+        <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+        <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#C8C8C8"/></Style>
+        <Style TargetType="Button" x:Key="ToolButton">
+            <Setter Property="MinHeight" Value="62"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Background" Value="#343434"/>
+            <Setter Property="BorderBrush" Value="#424242"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#3E3E3E"/>
+                                <Setter Property="BorderBrush" Value="#7FB8F5"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="Button" x:Key="SmallButton">
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="MinWidth" Value="88"/>
+            <Setter Property="Margin" Value="8,0,0,0"/>
+            <Setter Property="Padding" Value="12,3"/>
+            <Setter Property="Foreground" Value="#E6E6E6"/>
+            <Setter Property="Background" Value="#3A3A3A"/>
+            <Setter Property="BorderBrush" Value="#4E4E4E"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#4E4E4E"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="Button" x:Key="IconButton">
+            <Setter Property="Width" Value="36"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="FontFamily" Value="{StaticResource IconFont}"/>
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="Foreground" Value="#C8C8C8"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Name="Back" Background="{TemplateBinding Background}" CornerRadius="8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="#454545"/><Setter Property="Foreground" Value="#FFFFFF"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="Button" x:Key="ChipButton">
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="MinWidth" Value="66"/>
+            <Setter Property="Margin" Value="6,0,0,0"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="#E6E6E6"/>
+            <Setter Property="Background" Value="#454545"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Name="Back" Background="{TemplateBinding Background}" CornerRadius="12">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="#5A5A5A"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="TextBlock" x:Key="SectionTitle">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="Margin" Value="0,0,0,2"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Name="DashboardContent" Margin="20" MaxWidth="1320">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Border Width="44" Height="44" CornerRadius="12" Background="#3C5A82" Margin="0,0,12,0" VerticalAlignment="Center">
+                <TextBlock Text="&#xE7EF;" FontFamily="{StaticResource IconFont}" FontSize="22" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="EssilorLuxottica Support Tools" FontSize="22" FontWeight="SemiBold" Foreground="#FFFFFF" TextWrapping="Wrap"/>
+                <TextBlock Text="Search a computer or user, or open a tool" FontSize="12" Foreground="#969696" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Name="UpdateAvailableButton" Content="UPDATE" Style="{StaticResource SmallButton}" Visibility="Collapsed" Background="#3C5A82" BorderBrush="#3C5A82" Margin="0,0,8,0" ToolTip="A new version is available"/>
+                <Button Name="RefreshButton" Content="&#xE72C;" Style="{StaticResource IconButton}" ToolTip="Refresh tool status"/>
+                <Button Name="DiagnosticsButton" Content="&#xE9D9;" Style="{StaticResource IconButton}" ToolTip="Run read-only diagnostics"/>
+                <Button Name="OpenFolderButton" Content="&#xE8B7;" Style="{StaticResource IconButton}" ToolTip="Open the tools folder"/>
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="1" Background="#343434" BorderBrush="#424242" BorderThickness="1"
+                CornerRadius="10" Padding="12,8" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="18"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock Name="ToolStatusText" FontWeight="SemiBold" Foreground="#6ED282" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="2" Name="RootText" FontSize="11" Foreground="#969696" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="12,0,0,0">
+                    <TextBlock Name="AdminText" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <Button Name="AdminAD2Button" Content="AD2 LOGIN" Style="{StaticResource ChipButton}"/>
+                    <Button Name="AdminAD3Button" Content="AD3 LOGIN" Style="{StaticResource ChipButton}"/>
+                    <Button Name="AdminSignOutButton" Content="SIGN OUT" Style="{StaticResource ChipButton}"/>
+                </StackPanel>
+                <Grid Grid.Row="1" Grid.ColumnSpan="4" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="18"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Name="EnvironmentText" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button Name="EnvironmentButton" Content="SIGN IN" Style="{StaticResource ChipButton}"/>
+                        <Button Name="SignOutButton" Content="SIGN OUT" Style="{StaticResource ChipButton}"/>
+                    </StackPanel>
+                    <Border Grid.Column="2" Width="1" Background="#4E4E4E" HorizontalAlignment="Center" Margin="0,2"/>
+                    <TextBlock Grid.Column="3" Name="MicrosoftText" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Grid.Column="4" Orientation="Horizontal">
+                        <Button Name="MicrosoftButton" Content="SIGN IN" Style="{StaticResource ChipButton}"/>
+                        <Button Name="MicrosoftSignOutButton" Content="SIGN OUT" Style="{StaticResource ChipButton}"/>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="2" Name="SearchCard" Background="#3A3A3A" BorderBrush="#4E4E4E" BorderThickness="1" CornerRadius="12" Padding="14,0" Height="52">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="18" Foreground="#969696" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBox Grid.Column="1" Name="SearchBox" Background="Transparent" BorderThickness="0" Foreground="#FFFFFF" CaretBrush="#FFFFFF"
+                         FontSize="16" VerticalAlignment="Center" VerticalContentAlignment="Center" Padding="0" MaxLength="120"/>
+                <TextBlock Grid.Column="1" Name="SearchHint" Text="Computer name or user (LAPS password, AD details, unlock)..." FontSize="15" Foreground="#7A7A7A"
+                           VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <Button Grid.Column="2" Name="SearchClearButton" Content="&#xE711;" Style="{StaticResource IconButton}" Width="30" Height="30" FontSize="12" Visibility="Collapsed" ToolTip="Clear"/>
+                <Button Grid.Column="3" Name="SearchButton" Content="SEARCH" Style="{StaticResource SmallButton}" MinWidth="84" Background="#3C5A82" BorderBrush="#3C5A82"/>
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="3" Name="ResultsCard" Visibility="Collapsed" Margin="0,10,0,0" Background="#303030" BorderBrush="#424242" BorderThickness="1" CornerRadius="10" Padding="10">
+            <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Grid Margin="2,0,2,8">
+                    <TextBlock Name="ResultsTitle" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                    <ProgressBar Name="SearchProgress" Width="90" Height="4" IsIndeterminate="True" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#7FB8F5" Background="#454545" BorderThickness="0"/>
+                </Grid>
+                <ScrollViewer Grid.Row="1" MaxHeight="230" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Name="ResultsPanel"/>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
+        <ScrollViewer Name="ToolsScroll" Grid.Row="4" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled" CanContentScroll="False" PanningMode="VerticalOnly">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1*"/>
+                <ColumnDefinition Width="18"/>
+                <ColumnDefinition Width="1.3*"/>
+                <ColumnDefinition Width="18"/>
+                <ColumnDefinition Width="1*"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0">
+                <Border Height="3" Background="#7FB8F5" CornerRadius="2" Margin="0,0,0,8"/>
+                <TextBlock Text="Identity &amp; AD" Style="{StaticResource SectionTitle}"/>
+                <TextBlock Text="Search above for users and computers" Foreground="#8A8A8A" FontSize="11" Margin="0,0,0,10"/>
+                <Button Name="ADLockoutMonitorButton" Style="{StaticResource ToolButton}" ToolTip="Monitor lockouts and Agent health">
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#7FB8F5" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1"><TextBlock Text="AD Lockout Monitor" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Monitor lockouts and Agent health" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
+                    </Grid>
+                </Button>
+            </StackPanel>
+
+            <StackPanel Grid.Column="2">
+                <Border Height="3" Background="#6ED282" CornerRadius="2" Margin="0,0,0,8"/>
+                <TextBlock Text="Device Support" Style="{StaticResource SectionTitle}"/>
+                <TextBlock Text="Remote maintenance and endpoint operations" Foreground="#8A8A8A" FontSize="11" Margin="0,0,0,10"/>
+                <Button Name="RemoveAppsButton" Style="{StaticResource ToolButton}" ToolTip="Remove built-in Windows apps">
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#6ED282" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1"><TextBlock Text="Remove Apps" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Remove built-in Windows apps" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
+                    </Grid>
+                </Button>
+                <Button Name="ScreenConnectButton" Style="{StaticResource ToolButton}" ToolTip="Deploy the remote support client">
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE8AF;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#6ED282" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1"><TextBlock Text="ScreenConnect" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Deploy the remote support client" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
+                    </Grid>
+                </Button>
+                <Button Name="GlobalProtectButton" Style="{StaticResource ToolButton}" ToolTip="Update VPN portal settings">
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#6ED282" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1"><TextBlock Text="GlobalProtect Portal" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Update VPN portal settings" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
+                    </Grid>
+                </Button>
+                <Button Name="PrinterManagementButton" Style="{StaticResource ToolButton}" ToolTip="Inventory, install, and manage printers">
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE749;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#6ED282" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1"><TextBlock Text="Printer Management" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Inventory, install, and manage printers" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
+                    </Grid>
+                </Button>
+                <Button Name="NetworkDrivesButton" Style="{StaticResource ToolButton}" ToolTip="List the console user's saved network drives">
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE8CE;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#6ED282" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1"><TextBlock Text="Network Drives" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="List the console user's saved network drives" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
+                    </Grid>
+                </Button>
+            </StackPanel>
+
+            <StackPanel Grid.Column="4">
+                <Border Height="3" Background="#F5A524" CornerRadius="2" Margin="0,0,0,8"/>
+                <TextBlock Text="Installers" Style="{StaticResource SectionTitle}"/>
+                <TextBlock Text="Deploy EssilorLuxottica applications" Foreground="#8A8A8A" FontSize="11" Margin="0,0,0,10"/>
+                <Button Name="LabzillaButton" Style="{StaticResource ToolButton}" ToolTip="Deploy Labzilla tools and shortcuts">
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE7B8;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#F5A524" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1"><TextBlock Text="Install Labzilla" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Deploy Labzilla tools and shortcuts" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
+                    </Grid>
+                </Button>
+                <Button Name="EmployeePortalButton" Style="{StaticResource ToolButton}" ToolTip="Deploy the employee services portal">
+                    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE716;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#F5A524" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1"><TextBlock Text="Employee Portal" FontWeight="SemiBold" Foreground="#FFFFFF"/><TextBlock Margin="0,3,0,0" Text="Deploy the employee services portal" Foreground="#969696" FontSize="11" TextWrapping="Wrap"/></StackPanel>
+                    </Grid>
+                </Button>
+            </StackPanel>
+        </Grid>
+        </ScrollViewer>
+
+        <Grid Grid.Row="5" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Grid VerticalAlignment="Center" Margin="0,0,16,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <ProgressBar Name="DiagnosticsProgress" Width="90" Height="4" Margin="0,0,10,0" IsIndeterminate="True" Visibility="Collapsed" Foreground="#7FB8F5" Background="#454545" BorderThickness="0"/>
+                <TextBlock Grid.Column="1" Name="StatusText" Text="Ready." VerticalAlignment="Center" Foreground="#969696" TextWrapping="Wrap"/>
+            </Grid>
+            <Button Grid.Column="1" Name="ExitButton" Content="EXIT" Style="{StaticResource SmallButton}" Width="96"/>
+        </Grid>
+    </Grid>
+</Window>
+"@
+
+$reader = New-Object System.Xml.XmlNodeReader $xaml
+$window = [Windows.Markup.XamlReader]::Load($reader)
+Set-DashboardInitialBounds -Window $window
+
+$RootText = $window.FindName("RootText")
+$StatusText = $window.FindName("StatusText")
+$DiagnosticsProgress = $window.FindName("DiagnosticsProgress")
+$ToolStatusText = $window.FindName("ToolStatusText")
+$RefreshButton = $window.FindName("RefreshButton")
+$DiagnosticsButton = $window.FindName("DiagnosticsButton")
+$OpenFolderButton = $window.FindName("OpenFolderButton")
+$ExitButton = $window.FindName("ExitButton")
+$EnvironmentText = $window.FindName("EnvironmentText")
+$EnvironmentButton = $window.FindName("EnvironmentButton")
+$SignOutButton = $window.FindName("SignOutButton")
+$MicrosoftText = $window.FindName("MicrosoftText")
+$MicrosoftButton = $window.FindName("MicrosoftButton")
+$MicrosoftSignOutButton = $window.FindName("MicrosoftSignOutButton")
+$AdminText = $window.FindName("AdminText")
+$AdminAD2Button = $window.FindName("AdminAD2Button")
+$AdminAD3Button = $window.FindName("AdminAD3Button")
+$AdminSignOutButton = $window.FindName("AdminSignOutButton")
+$SearchBox = $window.FindName("SearchBox")
+$SearchHint = $window.FindName("SearchHint")
+$SearchButton = $window.FindName("SearchButton")
+$SearchClearButton = $window.FindName("SearchClearButton")
+$ResultsCard = $window.FindName("ResultsCard")
+$ResultsTitle = $window.FindName("ResultsTitle")
+$ResultsPanel = $window.FindName("ResultsPanel")
+$SearchProgress = $window.FindName("SearchProgress")
+$UpdateAvailableButton = $window.FindName("UpdateAvailableButton")
+
+$buttonMap = @{
+    ADLockoutMonitor = $window.FindName("ADLockoutMonitorButton")
+    RemoveApps = $window.FindName("RemoveAppsButton")
+    ScreenConnect = $window.FindName("ScreenConnectButton")
+    GlobalProtect = $window.FindName("GlobalProtectButton")
+    PrinterManagement = $window.FindName("PrinterManagementButton")
+    NetworkDrives = $window.FindName("NetworkDrivesButton")
+    Labzilla = $window.FindName("LabzillaButton")
+    EmployeePortal = $window.FindName("EmployeePortalButton")
+}
+
+function Set-LastOpenedTool {
+    param([Parameter(Mandatory)][string]$ToolKey)
+
+    foreach ($entry in $buttonMap.GetEnumerator()) {
+        if (-not $entry.Value) { continue }
+        $entry.Value.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString("#343434")
+        $entry.Value.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString("#424242")
+        $entry.Value.BorderThickness = [System.Windows.Thickness]::new(1)
+    }
+
+    $activeButton = $buttonMap[$ToolKey]
+    if ($activeButton) {
+        $activeButton.Background = [System.Windows.Media.BrushConverter]::new().ConvertFromString("#3C5A82")
+        $activeButton.BorderBrush = [System.Windows.Media.BrushConverter]::new().ConvertFromString("#7FB8F5")
+        $activeButton.BorderThickness = [System.Windows.Thickness]::new(2)
+    }
+}
+
+function Update-DashboardStatus {
+    $RootText.Text = "Running from $($Global:SupportToolsEnvironment.SourceRoot)"
+
+    $missing = New-Object System.Collections.Generic.List[String]
+    $availableCount = 0
+
+    foreach ($tool in $Global:Tools) {
+        $button = $buttonMap[$tool.Key]
+        $exists = Test-Path -LiteralPath (Get-ToolPath $tool.Path)
+
+        if ($button) {
+            $button.IsEnabled = $exists
+            $button.ToolTip = if ($exists) { $tool.Description } else { "Missing: $(Get-ToolPath $tool.Path)" }
+        }
+
+        if (-not $exists) {
+            $missing.Add($tool.Label)
+        }
+        else {
+            $availableCount++
+        }
+    }
+
+    if ($missing.Count -eq 0) {
+        $ToolStatusText.Text = "{0}/{1} tools available" -f $availableCount, $Global:Tools.Count
+        $ToolStatusText.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString("#6ED282")
+    }
+    else {
+        $ToolStatusText.Text = "{0}/{1} tools available | Missing: {2}" -f $availableCount, $Global:Tools.Count, ($missing -join ", ")
+        $ToolStatusText.Foreground = [System.Windows.Media.Brushes]::IndianRed
+    }
+}
+
+$buttonMap.ADLockoutMonitor.Add_Click({ Invoke-IndependentConsole -RelativePath "ADLockoutMonitor\ADLockoutMonitor_Console.ps1" -ToolKey "ADLockoutMonitor" })
+$buttonMap.RemoveApps.Add_Click({ Invoke-Tool -RelativePath "RemoveApps\RemoveApps_GUI.ps1" -ToolKey "RemoveApps" })
+$buttonMap.ScreenConnect.Add_Click({ Invoke-Tool -RelativePath "ScreenConnect\InstallScreenConnect_GUI.ps1" -ToolKey "ScreenConnect" })
+$buttonMap.GlobalProtect.Add_Click({ Invoke-Tool -RelativePath "GlobalProtect\UpdateGlobalProtectPortal_GUI.ps1" -ToolKey "GlobalProtect" })
+$buttonMap.PrinterManagement.Add_Click({ Invoke-Tool -RelativePath "PrinterManagement\PrinterManagement_Remote_GUI.ps1" -ToolKey "PrinterManagement" })
+$buttonMap.NetworkDrives.Add_Click({ Invoke-Tool -RelativePath "NetworkDrives\NetworkDrives_GUI.ps1" -ToolKey "NetworkDrives" })
+$buttonMap.Labzilla.Add_Click({ Invoke-Tool -RelativePath "Labzilla\InstallLabzilla_GUI.ps1" -ToolKey "Labzilla" })
+$buttonMap.EmployeePortal.Add_Click({ Invoke-Tool -RelativePath "EmployeePortal\EmployeePortal_GUI.ps1" -ToolKey "EmployeePortal" })
+
+$RefreshButton.Add_Click({
+    Update-DashboardStatus
+    $StatusText.Text = "Tool status refreshed."
+})
+
+$DiagnosticsButton.Add_Click({ Start-DashboardDiagnostics })
+
+$EnvironmentButton.Add_Click({ $null = Request-DashboardEnvironment })
+$SignOutButton.Add_Click({
+    Clear-SupportToolsSession
+    Update-DashboardEnvironment
+    $StatusText.Text = 'Signed out. Tools opened from now on will not receive the environment sign-in.'
+})
+
+$AdminAD2Button.Add_Click({ $null = Request-DashboardAdminSignIn -Type AD2 })
+$AdminAD3Button.Add_Click({ $null = Request-DashboardAdminSignIn -Type AD3 })
+$AdminSignOutButton.Add_Click({
+    Clear-SupportToolsAdminCredential
+    Update-DashboardAdmin
+    $StatusText.Text = 'AD2/AD3 signed out. Tools opened from now on will ask for them.'
+})
+
+$MicrosoftButton.Add_Click({ Request-DashboardMicrosoftSignIn })
+$script:DashboardSignOutState = @{ Operation = $null }
+$MicrosoftSignOutButton.Add_Click({
+    # Signed out in the background as well, so the Graph module never loads on the UI thread.
+    if ($script:DashboardSignOutState.Operation) { return }
+    $MicrosoftSignOutButton.IsEnabled = $false
+    $StatusText.Text = 'Signing out of Microsoft...'
+    try {
+        $null = Start-SupportToolsBackgroundRead -Dispatcher $window.Dispatcher -State $script:DashboardSignOutState `
+            -Arguments @(@{ GraphModulePath = (Join-Path $Global:ToolRoot 'Core\SupportTools.Graph.psm1') }) `
+            -Worker {
+                param($Request, $Progress)
+                $ErrorActionPreference = 'Stop'
+                Import-Module $Request.GraphModulePath -Force -ErrorAction Stop
+                Import-SupportToolsGraphModules -AuthenticationOnly
+                # Nothing to sign out of counts as signed out.
+                try { Disconnect-SupportToolsGraphSession } catch { if ($_.Exception.Message -notmatch '(?i)no application|not signed in|no account') { throw } }
+            } `
+            -OnSuccess {
+                param($Results, $Context)
+                $script:DashboardMicrosoftAccount = $null
+                $StatusText.Text = 'Signed out of Microsoft. Tools will ask again when they need Entra ID or Intune.'
+            } `
+            -OnError { param($Failure, $Context) $StatusText.Text = "Microsoft sign-out failed: $($Failure.Exception.Message)" } `
+            -OnFinished { param($Context) $MicrosoftSignOutButton.IsEnabled = $true; Update-DashboardMicrosoft }
+    }
+    catch {
+        $MicrosoftSignOutButton.IsEnabled = $true
+        $StatusText.Text = "Microsoft sign-out failed: $($_.Exception.Message)"
+    }
+})
+
+$OpenFolderButton.Add_Click({
+    try {
+        Start-Process explorer.exe -ArgumentList $Global:ToolRoot | Out-Null
+        $StatusText.Text = "Opened tools folder."
+    }
+    catch {
+        Show-Message "Unable to open tools folder:`n$($_.Exception.Message)" "Open Folder" "Error"
+    }
+})
+
+# ---------------------------------------------------------------------
+# Single search: one box finds computers and users in the signed-in AD environment and offers the
+# tool actions (LAPS password, AD Tools) for each match. The tools open with the name already searched.
+# ---------------------------------------------------------------------
+$script:DashboardSearchState = @{ Operation = $null }
+$script:DashboardToolPaths = @{ LAPS = 'LAPSLookup\LAPSLookup_GUI.ps1'; ADTools = 'ADTools\ADTools_GUI.ps1' }
+
+function ConvertTo-DashboardLdapValue {
+    param([string]$Text)
+    $escaped = $Text.Replace('\', '\5c').Replace('*', '\2a').Replace('(', '\28').Replace(')', '\29')
+    return $escaped.Replace([string][char]0, '\00')
+}
+
+function Invoke-DashboardSearchRead {
+    param($Request, $Progress)
+    $ErrorActionPreference = 'Stop'
+    Import-Module -Name $Request.ModulePath -Force -ErrorAction Stop
+    $context = Connect-SupportToolsAdEnvironment -Profile $Request.Profile -Credential $Request.Credential
+    try {
+        $q = $Request.Query
+        $computers = @(Invoke-SupportToolsAdCommand -Context $context -Command 'Get-ADComputer' -Parameters @{
+            LDAPFilter = "(|(name=$q*)(dnshostname=$q*))"; Properties = @('OperatingSystem', 'Enabled', 'DistinguishedName'); ResultSetSize = 8 })
+        $users = @(Invoke-SupportToolsAdCommand -Context $context -Command 'Get-ADUser' -Parameters @{
+            LDAPFilter = "(&(objectCategory=person)(|(samaccountname=$q*)(displayname=*$q*)(userprincipalname=$q*)(mail=$q*)))"
+            Properties = @('DisplayName', 'Enabled', 'LockedOut', 'mail', 'Department', 'DistinguishedName'); ResultSetSize = 8 })
+        $shortOu = { param($dn) $parts = @(([string]$dn -split ',(?=(?:OU|CN)=)') | Where-Object { $_ -like 'OU=*' } | ForEach-Object { $_.Substring(3) }); if ($parts.Count) { ($parts | Select-Object -First 3) -join ' / ' } else { '' } }
+        return [pscustomobject]@{
+            Computers = @($computers | ForEach-Object { [pscustomobject]@{ Name = [string]$_.Name; Os = [string]$_.OperatingSystem; Enabled = [bool]$_.Enabled; Ou = (& $shortOu $_.DistinguishedName) } })
+            Users = @($users | ForEach-Object { [pscustomobject]@{ Sam = [string]$_.SamAccountName; Display = [string]$_.DisplayName; Enabled = [bool]$_.Enabled; Locked = [bool]$_.LockedOut; Mail = [string]$_.mail; Department = [string]$_.Department; Ou = (& $shortOu $_.DistinguishedName) } })
+        }
+    }
+    finally { Disconnect-SupportToolsAdEnvironment $context }
+}
+
+function Add-DashboardResultRow {
+    # One result card: glyph, title, detail line and the action buttons ($Actions = @{ Label; Tool; Query }).
+    param([string]$Glyph, [string]$Accent, [string]$Title, [string]$Detail, [object[]]$Actions, [string]$DetailColor = '#969696')
+    $converter = [System.Windows.Media.BrushConverter]::new()
+    $card = New-Object Windows.Controls.Border
+    $card.Background = $converter.ConvertFromString('#383838'); $card.CornerRadius = [Windows.CornerRadius]::new(8)
+    $card.Padding = [Windows.Thickness]::new(10, 8, 10, 8); $card.Margin = [Windows.Thickness]::new(0, 0, 0, 6)
+    $grid = New-Object Windows.Controls.Grid
+    foreach ($width in 'Auto', '*', 'Auto') {
+        $column = New-Object Windows.Controls.ColumnDefinition
+        $column.Width = if ($width -eq '*') { [Windows.GridLength]::new(1, 'Star') } else { [Windows.GridLength]::Auto }
+        [void]$grid.ColumnDefinitions.Add($column)
+    }
+    $icon = New-Object Windows.Controls.TextBlock
+    $icon.Text = $Glyph; $icon.FontFamily = $window.Resources['IconFont']; $icon.FontSize = 20
+    $icon.Foreground = $converter.ConvertFromString($Accent); $icon.VerticalAlignment = 'Center'; $icon.Margin = [Windows.Thickness]::new(0, 0, 12, 0)
+    [void]$grid.Children.Add($icon)
+    $text = New-Object Windows.Controls.StackPanel
+    [Windows.Controls.Grid]::SetColumn($text, 1); $text.VerticalAlignment = 'Center'
+    $name = New-Object Windows.Controls.TextBlock
+    $name.Text = $Title; $name.FontWeight = 'SemiBold'; $name.Foreground = [Windows.Media.Brushes]::White; $name.TextTrimming = 'CharacterEllipsis'
+    [void]$text.Children.Add($name)
+    if ($Detail) {
+        $line = New-Object Windows.Controls.TextBlock
+        $line.Text = $Detail; $line.FontSize = 11; $line.Foreground = $converter.ConvertFromString($DetailColor); $line.TextTrimming = 'CharacterEllipsis'
+        [void]$text.Children.Add($line)
+    }
+    [void]$grid.Children.Add($text)
+    $buttons = New-Object Windows.Controls.StackPanel
+    [Windows.Controls.Grid]::SetColumn($buttons, 2); $buttons.Orientation = 'Horizontal'; $buttons.VerticalAlignment = 'Center'
+    foreach ($action in @($Actions)) {
+        $button = New-Object Windows.Controls.Button
+        $button.Style = $window.Resources['ChipButton']; $button.Content = $action.Label; $button.MinWidth = 96
+        $button.Tag = [pscustomobject]@{ Tool = $action.Tool; Query = $action.Query }
+        $button.Add_Click({
+            param($sender, $eventArgs)
+            $tool = [string]$sender.Tag.Tool
+            Invoke-Tool -RelativePath $script:DashboardToolPaths[$tool] -ToolKey $tool -Query ([string]$sender.Tag.Query)
+        })
+        [void]$buttons.Children.Add($button)
+    }
+    [void]$grid.Children.Add($buttons)
+    $card.Child = $grid
+    [void]$ResultsPanel.Children.Add($card)
+}
+
+function Show-DashboardSearchResults {
+    param([string]$Query, $Result)
+    $ResultsPanel.Children.Clear()
+    $count = 0
+    if ($Result) {
+        foreach ($computer in @($Result.Computers)) {
+            $count++
+            $detail = (@($computer.Os, $(if ($computer.Enabled) { 'Enabled' } else { 'Disabled' }), $computer.Ou) | Where-Object { $_ }) -join '  |  '
+            Add-DashboardResultRow -Glyph ([string][char]0xE7F8) -Accent '#7FB8F5' -Title $computer.Name -Detail $detail -Actions @(
+                @{ Label = 'LAPS PASSWORD'; Tool = 'LAPS'; Query = $computer.Name }, @{ Label = 'AD TOOLS'; Tool = 'ADTools'; Query = $computer.Name })
+        }
+        foreach ($user in @($Result.Users)) {
+            $count++
+            $title = if ($user.Display) { '{0}  ({1})' -f $user.Display, $user.Sam } else { $user.Sam }
+            $state = @($(if ($user.Locked) { 'LOCKED OUT' } elseif ($user.Enabled) { 'Enabled' } else { 'Disabled' }), $user.Department, $user.Mail, $user.Ou) | Where-Object { $_ }
+            Add-DashboardResultRow -Glyph ([string][char]0xE77B) -Accent $(if ($user.Locked) { '#FF7878' } else { '#F5A524' }) -Title $title -Detail ($state -join '  |  ') -DetailColor $(if ($user.Locked) { '#FF7878' } else { '#969696' }) -Actions @(
+                @{ Label = 'AD TOOLS'; Tool = 'ADTools'; Query = $user.Sam })
+        }
+    }
+    $ResultsTitle.Text = if ($count -eq 0) { "No directory match for '$Query'." } else { "$count match(es) for '$Query'" }
+    # Entra-only devices are not in AD: LAPS also looks them up in Entra ID / Intune.
+    Add-DashboardResultRow -Glyph ([string][char]0xE721) -Accent '#969696' -Title "Look up '$Query' as a device in LAPS" -Detail 'Also searches Entra ID / Intune (devices that are not in Active Directory).' -Actions @(
+        @{ Label = 'LAPS PASSWORD'; Tool = 'LAPS'; Query = $Query })
+}
+
+function Start-DashboardSearch {
+    $query = $SearchBox.Text.Trim()
+    if ($query.Length -lt 2) { $StatusText.Text = 'Type at least two characters to search.'; return }
+    Stop-SupportToolsBackgroundRead -State $script:DashboardSearchState
+    $ResultsCard.Visibility = [Windows.Visibility]::Visible
+    $ResultsPanel.Children.Clear()
+    $session = Get-SupportToolsSession
+    if (-not $session) {
+        Show-DashboardSearchResults -Query $query -Result $null
+        $ResultsTitle.Text = "Sign in to an AD environment to search the directory. You can still open LAPS for '$query'."
+        return
+    }
+    $ResultsTitle.Text = "Searching '$query'..."
+    $SearchProgress.Visibility = [Windows.Visibility]::Visible
+    $SearchButton.IsEnabled = $false
+    $request = @{ Query = (ConvertTo-DashboardLdapValue $query); Profile = $session.Profile; Credential = $session.Credential; ModulePath = (Join-Path $Global:ToolRoot 'Core\SupportTools.JumpServer.psm1') }
+    try {
+        $null = Start-SupportToolsBackgroundRead -Dispatcher $window.Dispatcher -State $script:DashboardSearchState `
+            -Worker ${function:Invoke-DashboardSearchRead} -Arguments @($request) -Context $query `
+            -OnSuccess { param($Result, $Context) Show-DashboardSearchResults -Query $Context -Result @($Result)[0]; $StatusText.Text = 'Search completed.' } `
+            -OnError {
+                param($Failure, $Context)
+                $message = Get-SupportToolsErrorMessage -ErrorRecord $Failure
+                Write-SupportToolsLog -Level Warning -Message "Dashboard search failed: $message"
+                Show-DashboardSearchResults -Query $Context -Result $null
+                $ResultsTitle.Text = "Directory search failed: $message"
+                $StatusText.Text = 'Directory search failed.'
+            } `
+            -OnFinished { param($Context) $SearchProgress.Visibility = [Windows.Visibility]::Collapsed; $SearchButton.IsEnabled = $true }
+    }
+    catch {
+        $SearchProgress.Visibility = [Windows.Visibility]::Collapsed; $SearchButton.IsEnabled = $true
+        $ResultsTitle.Text = "Directory search failed: $($_.Exception.Message)"
+    }
+}
+
+function Clear-DashboardSearch {
+    Stop-SupportToolsBackgroundRead -State $script:DashboardSearchState
+    $SearchBox.Text = ''
+    $ResultsPanel.Children.Clear()
+    $ResultsCard.Visibility = [Windows.Visibility]::Collapsed
+    $SearchProgress.Visibility = [Windows.Visibility]::Collapsed
+    $SearchButton.IsEnabled = $true
+}
+
+$SearchButton.Add_Click({ Start-DashboardSearch })
+$SearchClearButton.Add_Click({ Clear-DashboardSearch; $SearchBox.Focus() | Out-Null })
+$SearchBox.Add_TextChanged({
+    $has = $SearchBox.Text.Length -gt 0
+    $SearchHint.Visibility = if ($has) { [Windows.Visibility]::Collapsed } else { [Windows.Visibility]::Visible }
+    $SearchClearButton.Visibility = if ($has) { [Windows.Visibility]::Visible } else { [Windows.Visibility]::Collapsed }
+})
+$SearchBox.Add_KeyDown({
+    param($sender, $eventArgs)
+    if ($eventArgs.Key -eq 'Return') { $eventArgs.Handled = $true; Start-DashboardSearch }
+    elseif ($eventArgs.Key -eq 'Escape') { $eventArgs.Handled = $true; Clear-DashboardSearch }
+})
+$window.Add_ContentRendered({ $SearchBox.Focus() | Out-Null })
+
+# ---------------------------------------------------------------------
+# Update notice: a light background check of the update source (shared folder or GitHub Releases) shows
+# an UPDATE button when a newer version is published. Failures stay silent; the updater has the details.
+# ---------------------------------------------------------------------
+$script:UpdateCheckState = @{ Operation = $null }
+
+function Invoke-DashboardUpdateCheckRead {
+    param($Request, $Progress)
+    $ErrorActionPreference = 'Stop'
+    Import-Module -Name $Request.ModulePath -Force -ErrorAction Stop
+    Get-SupportToolsAvailableVersion -Source $Request.Source
+}
+
+function Start-DashboardUpdateCheck {
+    if ($script:UpdateCheckState.Operation) { return }
+    try { $source = Get-SupportToolsSource $Global:ToolRoot } catch { return }
+    $request = @{ Source = $source; ModulePath = (Join-Path $Global:ToolRoot 'Core\SupportTools.Distribution.psm1') }
+    try {
+        $null = Start-SupportToolsBackgroundRead -Dispatcher $window.Dispatcher -State $script:UpdateCheckState `
+            -Worker ${function:Invoke-DashboardUpdateCheckRead} -Arguments @($request) `
+            -OnSuccess {
+                param($Result, $Context)
+                $latest = @($Result)[0]
+                $installed = $null
+                try { $installed = [version](Get-SupportToolsVersionInfo $Global:ToolRoot 'Dashboard').Suite } catch { }
+                if ($latest -and $installed -and [version]$latest.Version -gt $installed) {
+                    $UpdateAvailableButton.Content = "UPDATE $($latest.Version)"
+                    $UpdateAvailableButton.ToolTip = "Version $($latest.Version) is available (installed: $installed). Opens the updater."
+                    $UpdateAvailableButton.Visibility = [System.Windows.Visibility]::Visible
+                    $StatusText.Text = "Version $($latest.Version) is available."
+                }
+                else { $UpdateAvailableButton.Visibility = [System.Windows.Visibility]::Collapsed }
+            } `
+            -OnError { param($Failure, $Context) try { Write-SupportToolsLog -Level Warning -Message "Update check failed: $($Failure.Exception.Message)" } catch { } }
+    }
+    catch { }
+}
+
+$UpdateAvailableButton.Add_Click({
+    try {
+        Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList @('-NoProfile', '-STA', '-File', ('"' + (Join-Path $Global:ToolRoot 'Update-SupportTools.ps1') + '"')) -WindowStyle Hidden -ErrorAction Stop | Out-Null
+        $window.Close()
+    } catch { Show-Message $_.Exception.Message 'Updates' 'Error' }
+})
+$script:UpdateCheckTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:UpdateCheckTimer.Interval = [TimeSpan]::FromMinutes(30)
+$script:UpdateCheckTimer.Add_Tick({ Start-DashboardUpdateCheck })
+$window.Add_ContentRendered({
+    if ($script:UpdateCheckTimer.IsEnabled) { return }
+    $script:UpdateCheckTimer.Start()
+    $null = $window.Dispatcher.BeginInvoke([Action]{ Start-DashboardUpdateCheck }, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
+})
+
+$ExitButton.Add_Click({
+$Global:ChildPids.Clear()
+    $window.Close()
+})
+
+$window.Add_Closing({ Stop-SupportToolsBackgroundRead -State $script:DashboardReadState; if ($script:DashboardSearchState) { Stop-SupportToolsBackgroundRead -State $script:DashboardSearchState }; if ($script:UpdateCheckState) { Stop-SupportToolsBackgroundRead -State $script:UpdateCheckState }; if ($script:UpdateCheckTimer) { $script:UpdateCheckTimer.Stop() } })
+$window.Add_Closed({
+$Global:ChildPids.Clear()
+})
+
+try {
+    Add-Type -Namespace SupportToolsNative -Name Dwm -MemberDefinition '[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);' -ErrorAction Stop
+    $window.Add_SourceInitialized({
+        try { $dark = 1; $handle = (New-Object Windows.Interop.WindowInteropHelper($window)).Handle; [void][SupportToolsNative.Dwm]::DwmSetWindowAttribute($handle, 20, [ref]$dark, 4) } catch { }
+    })
+} catch { }
+Update-DashboardStatus
+Update-DashboardEnvironment
+Update-DashboardAdmin
+Update-DashboardMicrosoft
+
+# Right after the dashboard first appears, sign in to Microsoft as well. With a cached
+# session this completes silently; without the Graph modules it only reports the problem.
+$script:MicrosoftStartupDone = $false
+$window.Add_ContentRendered({
+    if ($script:MicrosoftStartupDone) { return }
+    $script:MicrosoftStartupDone = $true
+    $startMicrosoft = {
+        # A missing Graph module is reported by the sign-in itself (no slow module-folder scan here).
+        Request-DashboardMicrosoftSignIn
+    }
+    $null = $window.Dispatcher.BeginInvoke([Action]$startMicrosoft, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
+})
+$window.Add_ContentRendered({
+    $window.Topmost = $true
+    $window.Activate() | Out-Null
+    $window.Topmost = $false
+    $window.Activate() | Out-Null
+})
+
+Import-Module (Join-Path $PSScriptRoot 'Core\SupportTools.Version.psm1') -ErrorAction Stop
+$versionBar = Add-SupportToolsVersionBar -Window $window -Root $PSScriptRoot -Tool 'Dashboard'
+$versionBar.Margin = '20,10,20,0'
+$versionBar.MaxWidth = 1320
+$versionBar.Background = [Windows.Media.BrushConverter]::new().ConvertFromString('#2B2B2B')
+foreach ($versionControl in $versionBar.Children) {
+    if ($versionControl -is [Windows.Controls.Button]) {
+        $versionControl.Style = $window.Resources['SmallButton']
+        $versionControl.Margin = '8,0,8,0'
+    } elseif ($versionControl -is [Windows.Controls.TextBlock]) {
+        $versionControl.Margin = '0,7,4,7'
+        $versionControl.Foreground = [Windows.Media.BrushConverter]::new().ConvertFromString('#969696')
+        $versionControl.FontSize = 11
+    }
+}
+$updateButton = New-Object Windows.Controls.Button
+$updateButton.Style = $window.Resources['SmallButton']
+$updateButton.Content = 'UPDATES'; $updateButton.Margin = '8,0,0,0'
+[Windows.Controls.DockPanel]::SetDock($updateButton, 'Right'); $versionBar.Children.Insert(0, $updateButton)
+$updateButton.Add_Click({
+    try {
+        Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList @('-NoProfile','-STA','-File', ('"' + (Join-Path $Global:ToolRoot 'Update-SupportTools.ps1') + '"')) -WindowStyle Hidden -ErrorAction Stop | Out-Null
+        $window.Close()
+    } catch { Show-Message $_.Exception.Message 'Updates' 'Error' }
+})
+# Environment sign-in is requested before the dashboard opens. Cancelling keeps the
+# dashboard usable; AD tools then ask for it when they are opened.
+# While the selector is open, warm up Active Directory for the last used (direct) domain
+# controller in the background, so CONNECT and the AD2 check do not pay the ~6 s first call.
+try {
+    $lastEnvironment = Get-SupportToolsJumpServerList
+    $lastProfile = @($lastEnvironment.Profiles | Where-Object { $_.Name -ieq $lastEnvironment.LastUsed }) | Select-Object -First 1
+    if ($lastProfile -and -not $lastProfile.JumpServer) { Start-SupportToolsAdWarmup -Server $lastProfile.DomainController }
+} catch { }
+# Right after the environment, the AD2/AD3 accounts remembered on this computer are restored
+# silently (checked against the domain first). Without a remembered AD2 it is asked once;
+# cancel to skip it and sign in later from the dashboard bar.
+$null = Request-DashboardEnvironment
+if (Get-SupportToolsSavedAdminCredential -Type AD3) { $null = Request-DashboardAdminSignIn -Type AD3 -Silent }
+if (Get-SupportToolsSavedAdminCredential -Type AD2) { $null = Request-DashboardAdminSignIn -Type AD2 -Silent }
+if (-not (Get-SupportToolsAdminCredential -Type AD2)) { $null = Request-DashboardAdminSignIn -Type AD2 }
+$window.ShowDialog() | Out-Null

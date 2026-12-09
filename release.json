@@ -1,0 +1,68 @@
+﻿{
+    "Schema":  1,
+    "Version":  "1.1.0",
+    "Build":  "1.1.0-20261209142734",
+    "Released":  "2026-12-09T14:27:35.7222181Z",
+    "Modules":  {
+                    "Dashboard":  {
+                                      "Version":  "1.1.0",
+                                      "Entry":  "Start-dashboard.ps1",
+                                      "Folder":  ""
+                                  },
+                    "ADTools":  {
+                                    "Version":  "1.1.0",
+                                    "Entry":  "ADTools\\ADTools_GUI.ps1",
+                                    "Folder":  "ADTools"
+                                },
+                    "LAPS":  {
+                                 "Version":  "1.1.0",
+                                 "Entry":  "LAPSLookup\\LAPSLookup_GUI.ps1",
+                                 "Folder":  "LAPSLookup"
+                             },
+                    "ADLockoutMonitor":  {
+                                             "Version":  "1.1.0",
+                                             "Entry":  "ADLockoutMonitor\\ADLockoutMonitor_Console.ps1",
+                                             "Folder":  "ADLockoutMonitor"
+                                         },
+                    "RemoveApps":  {
+                                       "Version":  "1.1.0",
+                                       "Entry":  "RemoveApps\\RemoveApps_GUI.ps1",
+                                       "Folder":  "RemoveApps"
+                                   },
+                    "ScreenConnect":  {
+                                          "Version":  "1.1.0",
+                                          "Entry":  "ScreenConnect\\InstallScreenConnect_GUI.ps1",
+                                          "Folder":  "ScreenConnect"
+                                      },
+                    "GlobalProtect":  {
+                                          "Version":  "1.1.0",
+                                          "Entry":  "GlobalProtect\\UpdateGlobalProtectPortal_GUI.ps1",
+                                          "Folder":  "GlobalProtect"
+                                      },
+                    "PrinterManagement":  {
+                                              "Version":  "1.1.0",
+                                              "Entry":  "PrinterManagement\\PrinterManagement_Remote_GUI.ps1",
+                                              "Folder":  "PrinterManagement"
+                                          },
+                    "NetworkDrives":  {
+                                          "Version":  "1.1.0",
+                                          "Entry":  "NetworkDrives\\NetworkDrives_GUI.ps1",
+                                          "Folder":  "NetworkDrives"
+                                      },
+                    "Labzilla":  {
+                                     "Version":  "1.1.0",
+                                     "Entry":  "Labzilla\\InstallLabzilla_GUI.ps1",
+                                     "Folder":  "Labzilla"
+                                 },
+                    "EmployeePortal":  {
+                                           "Version":  "1.1.0",
+                                           "Entry":  "EmployeePortal\\EmployeePortal_GUI.ps1",
+                                           "Folder":  "EmployeePortal"
+                                       },
+                    "Updater":  {
+                                    "Version":  "1.1.0",
+                                    "Entry":  "Update-SupportTools.ps1",
+                                    "Folder":  ""
+                                }
+                }
+}

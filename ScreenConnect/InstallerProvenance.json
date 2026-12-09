@@ -1,0 +1,10 @@
+{
+  "Schema": 1,
+  "FileName": "ScreenConnect.ClientSetup.APP.exe",
+  "SHA256": "A3606123C1A01369D3AFB197371AA92B06A302496DFD7C90B8497C225A27D700",
+  "SignerThumbprint": "769E0A9AC7A28BBE5D603B850AF908E4FB68C7D1",
+  "Origin": "https://support.essilor.ca/Host#",
+  "Acquisition": "Access / Build Installer / Windows (.exe) / DOWNLOAD",
+  "Attestation": "Owner confirmed direct download from the company support portal on 2026-12-03.",
+  "TrustMode": "Exact artifact attestation; not a trusted Windows certificate chain."
+}

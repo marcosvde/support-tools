@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Employee Services</title>
+<style>
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: Arial, Helvetica, sans-serif;
+  background: linear-gradient(180deg, #eef3f8, #dfe7f1);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+.header {
+  position: relative;
+  background: linear-gradient(90deg, #003a70, #00509e);
+  color: white;
+  text-align: center;
+  padding: 18px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+}
+
+.header h1 {
+  margin: 0;
+  font-size: 34px;
+}
+
+.header p {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+
+.language-switch {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.language-switch button {
+  min-width: 48px;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: white;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.language-switch button.active {
+  background: white;
+  color: #004987;
+}
+
+.page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  max-width: 1600px;
+  margin: auto;
+  padding: 14px;
+}
+
+.notice {
+  background: white;
+  border-left: 6px solid #0078d4;
+  padding: 12px 16px;
+  border-radius: 10px;
+  font-size: 15px;
+  margin-bottom: 14px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.portal-card {
+  background: linear-gradient(135deg, #0078d4, #005ea6);
+  color: white;
+  border-radius: 16px;
+  padding: 18px;
+  text-decoration: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  transition: 0.15s;
+}
+
+.portal-card:hover {
+  transform: scale(1.02);
+}
+
+.portal-icon {
+  font-size: 30px;
+  margin-bottom: 6px;
+}
+
+.portal-title {
+  font-size: 22px;
+  font-weight: bold;
+}
+
+.portal-desc {
+  font-size: 13px;
+  margin-top: 6px;
+}
+
+.portal-open {
+  margin-top: 8px;
+  font-weight: bold;
+  font-size: 13px;
+}
+
+.leonardo {
+  background: linear-gradient(135deg, #6a5acd, #4b3dbd);
+}
+
+.manulife {
+  background: linear-gradient(135deg, #2e8b57, #1f6f46);
+}
+
+.reset {
+  background: linear-gradient(135deg, #ff9800, #f57c00);
+}
+
+.helpdesk {
+  background: linear-gradient(135deg, #009688, #00695c);
+}
+
+.footer {
+  text-align: center;
+  font-size: 13px;
+  color: #555;
+  margin-top: 6px;
+}
+
+@media (max-width: 980px) {
+  html,
+  body {
+    overflow: auto;
+  }
+
+  .header {
+    padding-top: 58px;
+  }
+
+  .language-switch {
+    top: 14px;
+    right: 14px;
+  }
+
+  .grid {
+    grid-template-columns: repeat(2, 1fr);
+    grid-template-rows: none;
+  }
+}
+</style>
+</head>
+
+<body>
+<div class="header">
+  <div class="language-switch" aria-label="Language selection">
+    <button type="button" id="lang-en" data-lang-button="en">EN</button>
+    <button type="button" id="lang-fr" data-lang-button="fr">FR</button>
+  </div>
+
+  <h1 data-i18n="title">Employee Services</h1>
+  <p data-i18n="subtitle">Quick access to payroll, benefits, learning and employee resources</p>
+</div>
+
+<div class="page">
+  <div class="notice" data-i18n-html="notice">
+    Select a portal below. Links open in a new window or tab.
+  </div>
+
+  <div class="grid">
+    <a class="portal-card" target="_blank" rel="noopener noreferrer" href="https://mypersonaldesk.luxottica.com">
+      <div class="portal-icon">&#128220;</div>
+      <div class="portal-title">MPD</div>
+      <div class="portal-desc" data-i18n="mpdDesc">Access My Personal Desk employee services.</div>
+      <div class="portal-open" data-i18n="openPortal">Open portal -></div>
+    </a>
+
+    <a class="portal-card" target="_blank" rel="noopener noreferrer" href="https://luxotticaretail-sso.prd.mykronos.com/wfd/home?tenantId=luxotticaretail_prd_01#/">
+      <div class="portal-icon">&#9201;</div>
+      <div class="portal-title">UKG</div>
+      <div class="portal-desc" data-i18n="ukgDesc">View schedules and timekeeping.</div>
+      <div class="portal-open" data-i18n="openPortal">Open portal -></div>
+    </a>
+
+    <a class="portal-card" target="_blank" rel="noopener noreferrer" href="https://portal.people.adp.com/oneux/ui/#/dashboard">
+      <div class="portal-icon">&#128181;</div>
+      <div class="portal-title">ADP</div>
+      <div class="portal-desc" data-i18n="adpDesc">Check payroll and pay statements.</div>
+      <div class="portal-open" data-i18n="openPortal">Open portal -></div>
+    </a>
+
+    <a class="portal-card" target="_blank" rel="noopener noreferrer" href="https://worklife.alight.com/ah-angular-afirst-web/#/web/luxottica/login?forkPage=false">
+      <div class="portal-icon">&#10084;</div>
+      <div class="portal-title">Worklife</div>
+      <div class="portal-desc" data-i18n="worklifeDesc">Benefits and employee support resources.</div>
+      <div class="portal-open" data-i18n="openPortal">Open portal -></div>
+    </a>
+
+    <a class="portal-card leonardo" target="_blank" rel="noopener noreferrer" href="https://leonardo.essilorluxottica.com/">
+      <div class="portal-icon">&#127891;</div>
+      <div class="portal-title">Leonardo</div>
+      <div class="portal-desc" data-i18n="leonardoDesc">Learning and training platform.</div>
+      <div class="portal-open" data-i18n="openPortal">Open portal -></div>
+    </a>
+
+    <a id="manulife-link" class="portal-card manulife" target="_blank" rel="noopener noreferrer" href="https://id.manulife.ca/products/customer?ui_locales=en-CA">
+      <div class="portal-icon">&#127973;</div>
+      <div class="portal-title">Manulife</div>
+      <div class="portal-desc" data-i18n="manulifeDesc">Health and insurance plan portal.</div>
+      <div class="portal-open" data-i18n="openPortal">Open portal -></div>
+    </a>
+
+    <a class="portal-card reset" target="_blank" rel="noopener noreferrer" href="https://account.luxottica.com/elpassword/">
+      <div class="portal-icon">&#128273;</div>
+      <div class="portal-title" data-i18n="passwordTitle">Password Reset</div>
+      <div class="portal-desc" data-i18n="passwordDesc">Reset your company password.</div>
+      <div class="portal-open" data-i18n="openPortal">Open portal -></div>
+    </a>
+
+    <a class="portal-card helpdesk" target="_blank" rel="noopener noreferrer" href="https://helpdesk.luxottica.com/CustomerPortal/Authentication/Login?ReturnUrl=%2fCustomerPortal%2f#/Page/HOME@folder-ROOT">
+      <div class="portal-icon">&#128736;</div>
+      <div class="portal-title">IT HelpDesk</div>
+      <div class="portal-desc" data-i18n="helpdeskDesc">Open or check IT support requests.</div>
+      <div class="portal-open" data-i18n="openPortal">Open portal -></div>
+    </a>
+  </div>
+
+  <div class="footer" data-i18n="footer">EssilorLuxottica Employee Access</div>
+</div>
+
+<script>
+(function () {
+  var storageKey = "elEmployeePortalLanguage";
+  var translations = {
+    en: {
+      documentTitle: "Employee Services",
+      title: "Employee Services",
+      subtitle: "Quick access to payroll, benefits, learning and employee resources",
+      notice: "Select a portal below. Links open in a new window or tab.",
+      mpdDesc: "Access My Personal Desk employee services.",
+      ukgDesc: "View schedules and timekeeping.",
+      adpDesc: "Check payroll and pay statements.",
+      worklifeDesc: "Benefits and employee support resources.",
+      leonardoDesc: "Learning and training platform.",
+      manulifeDesc: "Health and insurance plan portal.",
+      passwordTitle: "Password Reset",
+      passwordDesc: "Reset your company password.",
+      helpdeskDesc: "Open or check IT support requests.",
+      openPortal: "Open portal ->",
+      footer: "EssilorLuxottica Employee Access",
+      manulifeUrl: "https://id.manulife.ca/products/customer?ui_locales=en-CA"
+    },
+    fr: {
+      documentTitle: "Services aux employ\u00e9s",
+      title: "Services aux employ\u00e9s",
+      subtitle: "Acc\u00e8s rapide \u00e0 la paie, aux avantages sociaux, \u00e0 la formation et aux ressources",
+      notice: "S\u00e9lectionnez un portail ci-dessous. Les liens s'ouvrent dans une nouvelle fen\u00eatre ou un nouvel onglet.",
+      mpdDesc: "Acc\u00e9dez aux services aux employ\u00e9s My Personal Desk.",
+      ukgDesc: "Consultez les horaires et le suivi du temps.",
+      adpDesc: "Consultez la paie et les relev\u00e9s de paie.",
+      worklifeDesc: "Avantages sociaux et ressources de soutien aux employ\u00e9s.",
+      leonardoDesc: "Plateforme d'apprentissage et de formation.",
+      manulifeDesc: "Portail du r\u00e9gime de sant\u00e9 et d'assurance.",
+      passwordTitle: "R\u00e9initialisation du mot de passe",
+      passwordDesc: "R\u00e9initialisez votre mot de passe d'entreprise.",
+      helpdeskDesc: "Ouvrez ou consultez vos demandes de soutien TI.",
+      openPortal: "Ouvrir le portail ->",
+      footer: "Acc\u00e8s employ\u00e9 EssilorLuxottica",
+      manulifeUrl: "https://id.manulife.ca/products/customer?ui_locales=fr-CA"
+    }
+  };
+
+  function getInitialLanguage() {
+    var saved = localStorage.getItem(storageKey);
+    if (saved === "en" || saved === "fr") {
+      return saved;
+    }
+
+    var languages = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""];
+    for (var i = 0; i < languages.length; i += 1) {
+      if ((languages[i] || "").toLowerCase().indexOf("fr") === 0) {
+        return "fr";
+      }
+    }
+    return "en";
+  }
+
+  function applyLanguage(language) {
+    var strings = translations[language] || translations.en;
+    document.documentElement.lang = language;
+    document.title = strings.documentTitle;
+
+    document.querySelectorAll("[data-i18n]").forEach(function (element) {
+      var key = element.getAttribute("data-i18n");
+      if (strings[key]) {
+        element.textContent = strings[key];
+      }
+    });
+
+    document.querySelectorAll("[data-i18n-html]").forEach(function (element) {
+      var key = element.getAttribute("data-i18n-html");
+      if (strings[key]) {
+        element.innerHTML = strings[key];
+      }
+    });
+
+    var manulifeLink = document.getElementById("manulife-link");
+    if (manulifeLink) {
+      manulifeLink.href = strings.manulifeUrl;
+    }
+
+    document.querySelectorAll("[data-lang-button]").forEach(function (button) {
+      var isActive = button.getAttribute("data-lang-button") === language;
+      button.classList.toggle("active", isActive);
+      button.setAttribute("aria-pressed", isActive ? "true" : "false");
+    });
+  }
+
+  document.querySelectorAll("[data-lang-button]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var language = button.getAttribute("data-lang-button");
+      localStorage.setItem(storageKey, language);
+      applyLanguage(language);
+    });
+  });
+
+  applyLanguage(getInitialLanguage());
+}());
+</script>
+</body>
+</html>
