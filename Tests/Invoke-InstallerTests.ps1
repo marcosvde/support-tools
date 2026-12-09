@@ -47,6 +47,15 @@ try {
     Assert-Test ($result.Exit -ne 0 -and $result.Output -match 'does not match' -and -not (Test-Path -LiteralPath $damaged)) 'A modified package must be refused without copying.'
     [IO.File]::WriteAllText((Join-Path $package 'Start-dashboard.ps1'), '# dashboard', [Text.Encoding]::UTF8)
 
+    # A Support Tools window open from the install folder blocks the install; -CloseRunning closes it.
+    $sleeper = Join-Path $target 'Keep-Open.ps1'
+    [IO.File]::WriteAllText($sleeper, 'Start-Sleep -Seconds 120')
+    $open = Start-Process (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList @('-NoProfile', '-File', ('"' + $sleeper + '"')) -WindowStyle Hidden -PassThru
+    Start-Sleep -Seconds 2
+    $result = Invoke-Script (Join-Path $package 'Instalar.ps1') (@('-Target', $target) + $flags + '-CloseRunning')
+    $open.Refresh()
+    Assert-Test ($result.Exit -eq 0 -and $open.HasExited -and $result.Output -match 'PID') 'A running tool from the install folder must be listed and closed with -CloseRunning.'
+    Remove-Item -LiteralPath $sleeper -Force -ErrorAction SilentlyContinue
     # Dangerous targets are refused.
     $result = Invoke-Script (Join-Path $package 'Instalar.ps1') (@('-Target', $env:USERPROFILE) + $flags)
     Assert-Test ($result.Exit -ne 0 -and $result.Output -match 'dedicated install folder') 'The profile folder must not be accepted as the install folder.'

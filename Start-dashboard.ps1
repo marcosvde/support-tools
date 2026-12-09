@@ -1507,14 +1507,15 @@ try {
 # Right after the environment, the AD2/AD3 accounts remembered on this computer are restored
 # silently (checked against the domain first). Without a remembered AD2 it is asked once;
 # cancel to skip it and sign in later from the dashboard bar.
-# The dashboard window is shown first (fast start); the sign-ins run right after it is on screen.
+# The environment is requested before the dashboard window opens (nothing is shown behind the dialog).
+# Only the slower AD2/AD3 restores run after the window is on screen.
+$null = Request-DashboardEnvironment
 $script:StartupSignInDone = $false
 $window.Add_ContentRendered({
     if ($script:StartupSignInDone) { return }
     $script:StartupSignInDone = $true
     $null = $window.Dispatcher.BeginInvoke([Action]{
         $StatusText.Text = 'Restoring sign-ins...'
-        $null = Request-DashboardEnvironment
         if (Get-SupportToolsSavedAdminCredential -Type AD3) { $null = Request-DashboardAdminSignIn -Type AD3 -Silent }
         if (Get-SupportToolsSavedAdminCredential -Type AD2) { $null = Request-DashboardAdminSignIn -Type AD2 -Silent }
         if (-not (Get-SupportToolsAdminCredential -Type AD2)) { $null = Request-DashboardAdminSignIn -Type AD2 }

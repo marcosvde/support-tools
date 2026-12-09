@@ -16,7 +16,8 @@ param(
     [switch]$NoShortcuts,
     [switch]$NoUninstallEntry,
     [switch]$NoLaunch,
-    [switch]$SkipPrerequisites
+    [switch]$SkipPrerequisites,
+    [switch]$CloseRunning
 )
 $ErrorActionPreference = 'Stop'
 $source = $PSScriptRoot
@@ -44,7 +45,18 @@ try {
 
     $running = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='wscript.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.IndexOf($Target, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
-    if ($running.Count -gt 0) { throw 'Support Tools is open from the install folder. Close the dashboard and all tools, then run the installer again.' }
+    if ($running.Count -gt 0) {
+        Write-Host ''
+        Write-Host 'Support Tools is open from the install folder (the dashboard, a tool or the updater window):'
+        foreach ($process in $running) { Write-Host ('  PID {0}: {1}' -f $process.ProcessId, ($process.CommandLine.Substring(0, [Math]::Min(110, $process.CommandLine.Length)))) }
+        $answer = if ($CloseRunning) { 'y' } else { Read-Host 'Close them now so the installation can continue? [Y/n]' }
+        if ($answer -match '^(n|no)$') { throw 'Close the dashboard, the updater and all tools, then run the installer again.' }
+        foreach ($process in $running) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 2
+        $still = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='wscript.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.IndexOf($Target, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+        if ($still.Count -gt 0) { throw 'Some Support Tools windows could not be closed. Close them manually and run the installer again.' }
+    }
 
     $existing = Test-Path -LiteralPath (Join-Path $Target 'Start-dashboard.ps1')
     Write-Step $(if ($existing) { "Updating the existing installation in $Target (your settings are kept)..." } else { "Installing to $Target..." })
