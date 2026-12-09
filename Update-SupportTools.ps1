@@ -14,13 +14,13 @@ $state = @{ Operation = $null }; $script:AvailableRelease = $null; $script:Updat
 <StackPanel><TextBlock Text="Support Tools Updates" FontSize="24" FontWeight="SemiBold"/><TextBlock Text="Close all tools before updating. Printer drivers are downloaded only when selected." Margin="0,8,0,15" TextWrapping="Wrap"/></StackPanel>
 <TextBlock Grid.Row="1" Text="Update source (shared folder or https:// release address)" FontWeight="SemiBold"/>
 <TextBox Grid.Row="2" Name="SourceBox" Margin="0,6,0,12" Padding="6"/>
-<StackPanel Grid.Row="3" Orientation="Horizontal"><Button Name="SaveButton" Content="SAVE SOURCE" Padding="12,6" Margin="0,0,8,0"/><Button Name="CheckButton" Content="CHECK FOR UPDATES" Padding="12,6" Margin="0,0,8,0"/><Button Name="InstallButton" Content="INSTALL UPDATE" Padding="12,6" IsEnabled="False"/></StackPanel>
+<StackPanel Grid.Row="3" Orientation="Horizontal"><Button Name="SaveButton" Content="SAVE SOURCE" Padding="12,6" Margin="0,0,8,0"/><Button Name="CheckButton" Content="CHECK FOR UPDATES" Padding="12,6" Margin="0,0,8,0"/><Button Name="InstallButton" Content="INSTALL UPDATE" Padding="12,6" Margin="0,0,8,0" IsEnabled="False"/><Button Name="OpenButton" Content="OPEN DASHBOARD" Padding="12,6"/></StackPanel>
 <StackPanel Grid.Row="4" Margin="0,14,0,0"><ProgressBar Name="Progress" Height="6" IsIndeterminate="True" Visibility="Collapsed"/><TextBlock Name="Status" Text="Ready. This installation keeps its downloaded drivers and personal settings." TextWrapping="Wrap" Margin="0,12,0,0"/></StackPanel>
 </Grid></Window>
 '@
 $window = [Windows.Markup.XamlReader]::Parse($xaml.OuterXml)
 $null = Add-SupportToolsVersionBar $window $root 'Updater' -NoLease
-$sourceBox=$window.FindName('SourceBox');$save=$window.FindName('SaveButton');$check=$window.FindName('CheckButton');$install=$window.FindName('InstallButton');$status=$window.FindName('Status');$progress=$window.FindName('Progress')
+$sourceBox=$window.FindName('SourceBox');$save=$window.FindName('SaveButton');$check=$window.FindName('CheckButton');$install=$window.FindName('InstallButton');$openDashboard=$window.FindName('OpenButton');$status=$window.FindName('Status');$progress=$window.FindName('Progress')
 $sourceBox.Text=Get-SupportToolsSource $root
 function Invoke-UpdateWorker {
     param($Request,$Progress)
@@ -42,6 +42,26 @@ function Invoke-UpdateWorker {
     $policy = Set-SupportToolsRemoteSignedPolicy
     return ([string]$result + ' ' + $policy)
 }
+function Open-Dashboard {
+    # Starts the dashboard through its launcher (new files, new functions) and closes this window.
+    try {
+        Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wscript.exe') -ArgumentList ('"' + (Join-Path $root 'Launch-Dashboard.vbs') + '"')
+        $script:UpdateSubmitted = $false
+        $window.Close()
+    } catch { $status.Text = 'Could not open the dashboard: ' + $_.Exception.Message }
+}
+function Start-DashboardCountdown {
+    $script:CountdownLeft = 4
+    $openDashboard.Content = 'OPEN DASHBOARD NOW'
+    $script:CountdownTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $script:CountdownTimer.Interval = [TimeSpan]::FromSeconds(1)
+    $script:CountdownTimer.Add_Tick({
+        $script:CountdownLeft--
+        if ($script:CountdownLeft -le 0) { $script:CountdownTimer.Stop(); Open-Dashboard; return }
+        $status.Text = $script:UpdatedText + ' Reopening the dashboard in ' + $script:CountdownLeft + ' s...'
+    })
+    $script:CountdownTimer.Start()
+}
 function Start-UpdateOperation($Kind) {
     if($state.Operation){return}
     $request=@{Kind=$Kind;Module=(Join-Path $root 'Core\SupportTools.Distribution.psm1');Root=$root;Source=$sourceBox.Text;Build='';Installed=$(try{[string](Get-SupportToolsVersionInfo $root 'Updater').Suite}catch{$null})}
@@ -50,7 +70,9 @@ function Start-UpdateOperation($Kind) {
     try {
         $null=Start-SupportToolsBackgroundRead -Dispatcher $window.Dispatcher -State $state -Worker ${function:Invoke-UpdateWorker} -Arguments @($request) -OnSuccess {
             param($Result,$Context)
-            if($Result -is [string]){$status.Text=$Result + ' Reopening the dashboard...';$script:AvailableRelease=$null;$script:Relaunch=$true}
+            # The background runner delivers the result inside an array: unwrap it, otherwise an install result is mistaken for a release.
+            $Result=@($Result | Where-Object { $null -ne $_ } | Select-Object -Last 1)[0]
+            if($Result -is [string]){$script:UpdatedText=[string]$Result;$status.Text=$Result + ' Reopening the dashboard in 4 s...';$script:AvailableRelease=$null;$script:Relaunch=$true}
             else {
                 $script:AvailableRelease=$Result
                 $current=Get-SupportToolsVersionInfo $root 'Updater'
@@ -68,10 +90,7 @@ function Start-UpdateOperation($Kind) {
         } -OnFinished {
             param($Context)
             $script:UpdateSubmitted=$false;$save.IsEnabled=$true;$check.IsEnabled=$true;$sourceBox.IsEnabled=$true;$progress.Visibility='Collapsed'
-            if($script:Relaunch){
-                $script:Relaunch=$false
-                try{ Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wscript.exe') -ArgumentList ('"'+(Join-Path $root 'Launch-Dashboard.vbs')+'"'); $window.Close() }catch{ $status.Text+=' Close this updater and reopen the dashboard.' }
-            }
+            if($script:Relaunch){ $script:Relaunch=$false; Start-DashboardCountdown }
         }
     } catch {$script:UpdateSubmitted=$false;$save.IsEnabled=$true;$check.IsEnabled=$true;$sourceBox.IsEnabled=$true;$progress.Visibility='Collapsed';$status.Text=$_.Exception.Message}
 }
@@ -83,6 +102,7 @@ $save.Add_Click({
     }catch{$status.Text=$_.Exception.Message}
 })
 $check.Add_Click({Start-UpdateOperation 'Check'})
+$openDashboard.Add_Click({ if($script:CountdownTimer){$script:CountdownTimer.Stop()}; if($script:UpdateSubmitted){return}; Open-Dashboard })
 $sourceBox.Add_TextChanged({$script:AvailableRelease=$null;$install.IsEnabled=$false})
 $install.Add_Click({
     if(-not $script:AvailableRelease){return}

@@ -1157,6 +1157,9 @@ function Invoke-DashboardUnlockRead {
     $ErrorActionPreference = 'Stop'
     Import-Module -Name $Request.ModulePath -Force -ErrorAction Stop
     Import-Module -Name $Request.ConsoleModulePath -Force -ErrorAction Stop
+    # Get-ADLockoutTier lives in the Core module; the background runspace does not inherit the dashboard's modules.
+    $moduleDirectory = Split-Path -Parent $Request.ConsoleModulePath
+    if ($moduleDirectory) { Import-Module -Name (Join-Path $moduleDirectory 'ADLockoutMonitor.Core.psm1') -Force -ErrorAction Stop }
     $context = Connect-SupportToolsAdEnvironment -Profile $Request.Profile -Credential $Request.Credential
     try {
         $found = @(Invoke-SupportToolsAdCommand -Context $context -Command 'Get-ADUser' -Parameters @{

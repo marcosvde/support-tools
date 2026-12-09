@@ -903,7 +903,7 @@ $StartAgentButton.Add_Click({
         $taskStatus = Get-ADLockoutAgentTaskStatus -AgentIsStale $latestHealthDisplay.IsStale
         if ($taskStatus.Action -in @('None', 'Disabled')) { Refresh-ADLockoutConsole; return }
         $restart = ($taskStatus.Action -eq 'Restart')
-        $confirmation = if ($restart) { 'This stops and restarts the existing AD Lockout Monitor Agent task. Monitoring will be briefly interrupted. Continue?' } elseif ($taskStatus.Action -eq 'Unavailable') { 'The task state could not be inspected. Try to start the existing task? No replacement task will be created.' } else { 'This starts the existing AD Lockout Monitor Agent scheduled task now, instead of waiting for the next logon. Continue?' }
+        $confirmation = if ($taskStatus.PSObject.Properties['TaskMissing'] -and $taskStatus.TaskMissing) { 'The Agent is not registered on this computer yet. This registers a per-user logon task for your Windows account (no administrator needed) and starts the read-only Agent now. Continue?' } elseif ($restart) { 'This stops and restarts the existing AD Lockout Monitor Agent task. Monitoring will be briefly interrupted. Continue?' } elseif ($taskStatus.Action -eq 'Unavailable') { 'The task state could not be inspected. Try to start the existing task? No replacement task will be created.' } else { 'This starts the existing AD Lockout Monitor Agent scheduled task now, instead of waiting for the next logon. Continue?' }
         if (-not (Confirm-ADLockoutAgentTaskStart -Message $confirmation)) { return }
         try { Start-ADLockoutMonitorAgentTask -Restart:$restart }
         catch {

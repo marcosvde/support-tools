@@ -67,6 +67,10 @@ function Get-ADLockoutAgentTaskStatus {
         return [pscustomobject]@{ Found = $true; State = $state; CanStart = ($action -eq 'Start'); CanRestart = $canRestart; ShowAction = ($action -in @('Start', 'Restart', 'Unavailable')); Action = $action; Message = $message; Error = $null }
     }
     catch {
+        $taskMissing = [bool]($_.Exception.Message -match '(?i)No MSFT_ScheduledTask|cannot find the (file|path)|not found|0x80070002')
+        if ($taskMissing) {
+            return [pscustomobject]@{ Found = $false; TaskMissing = $true; State = 'NotRegistered'; CanStart = $true; CanRestart = $false; ShowAction = $true; Action = 'Start'; Message = 'The Agent is not registered on this computer yet. Starting it registers a per-user logon task (no administrator needed) and starts it.'; Error = $_.Exception.Message }
+        }
         return [pscustomobject]@{ Found = $false; State = 'Unknown'; CanStart = $false; CanRestart = $false; ShowAction = $AgentIsStale; Action = 'Unavailable'; Message = 'The Agent scheduled task could not be inspected. It may be missing or inaccessible to this Windows identity. An authorized administrator must verify its registration and permissions. No replacement task will be created.'; Error = $_.Exception.Message }
     }
 }
@@ -199,7 +203,42 @@ function Start-ADLockoutMonitorAgentTask {
         }
         if ($task.State.ToString() -ne 'Ready') { throw "The Agent task is not ready to start: $($task.State)." }
     }
-    Start-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction Stop
+    try { Start-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction Stop }
+    catch {
+        # The task only exists on computers where it was registered. Anywhere else, register the per-user logon task for the
+        # current Windows user (no elevation needed) and start it; if that is not allowed, run the Agent hidden for this session.
+        $missing = ($_.Exception.HResult -eq -2147024894 -or $_.Exception.Message -match '(?i)cannot find the (file|path)|No MSFT_ScheduledTask|not found|0x80070002')
+        if (-not $missing) { throw }
+        $registered = $false
+        try { Register-ADLockoutMonitorAgentTask -TaskName $TaskName -TaskPath $TaskPath; $registered = $true } catch { }
+        if ($registered) { Start-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction Stop }
+        else { Start-ADLockoutMonitorAgentProcess }
+    }
+}
+
+function Register-ADLockoutMonitorAgentTask {
+    # Per-user, interactive, limited logon task that runs the Agent from this installation. Read-only agent; no credentials stored.
+    [CmdletBinding()]
+    param([string]$TaskName = 'ADLockoutMonitor-Agent', [string]$TaskPath = '\EssilorLuxotticaTools\')
+    $agentPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'ADLockoutMonitor_Agent.ps1'
+    if (-not (Test-Path -LiteralPath $agentPath -PathType Leaf)) { throw "Agent script not found: $agentPath" }
+    $powershellPath = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $action = New-ScheduledTaskAction -Execute $powershellPath -Argument ('-NoProfile -WindowStyle Hidden -File "{0}" -AgentExecutionContext ScheduledTask' -f $agentPath)
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Days 3650) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    [void](Register-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'EssilorLuxottica Support Tools AD Lockout Monitor background agent (read-only).' -Force -ErrorAction Stop)
+}
+
+function Start-ADLockoutMonitorAgentProcess {
+    # Fallback when a scheduled task cannot be registered: run the read-only Agent hidden for the current session.
+    [CmdletBinding()]
+    param()
+    $agentPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'ADLockoutMonitor_Agent.ps1'
+    if (-not (Test-Path -LiteralPath $agentPath -PathType Leaf)) { throw "Agent script not found: $agentPath" }
+    $powershellPath = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    [void](Start-Process -FilePath $powershellPath -ArgumentList ('-NoProfile -WindowStyle Hidden -File "{0}" -AgentExecutionContext Manual' -f $agentPath) -WindowStyle Hidden -PassThru)
 }
 
 function Start-ADLockoutMonitorAgentTaskWithUac {

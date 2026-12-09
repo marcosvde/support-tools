@@ -144,7 +144,20 @@ try {
     $script:Audit = @()
     $r = Invoke-DashboardDirectUnlockRead $direct $null
     Assert-Test ((-not $r.Success) -and $r.Error -match 'Insufficient' -and $script:Audit[0].Result -eq 'Failed') 'A refused direct unlock must report the error and be audited as failed.'
-    "PASS: $script:count lockout dashboard assertions; alert card, badge, new-lockout notice, stale Agent, unlock verification, refusal and audit."
+    # The search-result unlock runs in a background runspace that only has the modules it imports itself: every
+# ADLockout* helper it calls must come from a module the worker imports (a missing Core import once broke the unlock).
+$projectDir = Split-Path -Parent $PSScriptRoot
+$dashboardAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $projectDir 'Start-dashboard.ps1'), [ref]$null, [ref]$null)
+$workerAst = $dashboardAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-DashboardUnlockRead' }, $true)
+$workerCommands = @($workerAst.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^[A-Za-z]+-ADLockout' } | Sort-Object -Unique)
+$moduleDir = Join-Path $projectDir 'ADLockoutMonitor\Modules'
+foreach ($commandName in $workerCommands) {
+    $definedIn = Get-ChildItem -LiteralPath $moduleDir -Filter '*.psm1' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match ('(?m)^\s*function ' + [regex]::Escape($commandName) + '\b') } | Select-Object -First 1
+    $importedByConsole = $definedIn -and $definedIn.Name -eq 'ADLockoutMonitor.Console.psm1'
+    $importedDirectly = $definedIn -and $workerAst.Extent.Text.Contains($definedIn.Name)
+    Assert-Test ($importedByConsole -or $importedDirectly) "The search unlock worker must import the module that defines $commandName."
+}
+"PASS: $script:count lockout dashboard assertions; alert card, badge, new-lockout notice, stale Agent, unlock verification, refusal and audit."
 }
 finally {
     $window.Close()
