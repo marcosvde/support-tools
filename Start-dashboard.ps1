@@ -1174,17 +1174,98 @@ function Invoke-DashboardUnlockRead {
     finally { Disconnect-SupportToolsAdEnvironment $context }
 }
 
+function Invoke-DashboardDirectUnlockRead {
+    # The Console's own route: the account is identified by the Agent's ObjectGuid, the unlock runs on the
+    # directory server with the AD2 (T2) / AD3 (T3) account. No AD environment sign-in is needed, so it works
+    # on any computer that can run the Console.
+    param($Request, $Progress)
+    $ErrorActionPreference = 'Stop'
+    $modules = $Request.ModuleRoot
+    Import-Module (Join-Path $modules 'ADLockoutMonitor.Core.psm1') -Force -ErrorAction Stop
+    Import-Module (Join-Path $modules 'ADLockoutMonitor.Console.psm1') -Force -ErrorAction Stop
+    Import-Module (Join-Path $modules 'ADLockoutMonitor.Ad.psm1') -Force -ErrorAction Stop
+    $pdc = Get-ADLockoutPdc -PreferredServer $Request.DirectoryHint
+    $failure = $null
+    try { $result = Invoke-ADLockoutAccountUnlock -ObjectGuid $Request.ObjectGuid -Pdc $pdc -Credential $Request.Credential -UnlockServer $Request.DirectoryHint }
+    catch { $result = [pscustomobject]@{ UnlockSucceeded = $false; VerifiedUnlocked = $false; Server = $pdc; Error = $_.Exception.Message } }
+    $verified = [bool]($result.UnlockSucceeded -and $result.VerifiedUnlocked)
+    $failure = if ($verified) { $null } else { [string]$result.Error }
+    try {
+        Write-ADLockoutUnlockAuditEntry -RuntimeRoot $Request.RuntimeRoot -TargetSamAccountName $Request.Sam -TargetObjectGuid $Request.ObjectGuid `
+            -TargetDistinguishedName $Request.DistinguishedName -PerformedByAccount $Request.Credential.UserName -ConsoleUser ([Environment]::UserName) `
+            -Result $(if ($verified) { 'Success' } else { 'Failed' }) -ErrorMessage $failure -PostUnlockConfirmedUnlocked $verified
+    } catch { }
+    [pscustomobject]@{ Sam = $Request.Sam; Success = $verified; Error = $failure }
+}
+
+function Get-DashboardLockoutItem {
+    param([string]$Sam)
+    try {
+        $statePath = Join-Path $script:LockoutRuntimeRoot 'current-lockouts.json'
+        if (-not (Test-Path -LiteralPath $statePath)) { return $null }
+        return @((Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json).Items | Where-Object { $_ -and $_.SamAccountName -ieq $Sam -and $_.ObjectGuid } | Select-Object -First 1)[0]
+    } catch { return $null }
+}
+
 function Start-DashboardUnlock {
     param([string]$Sam)
     if ([string]::IsNullOrWhiteSpace($Sam)) { return }
     $session = Get-SupportToolsSession
-    if (-not $session) { $StatusText.Text = 'Sign in to an AD environment to unlock accounts.'; return }
+    $lockoutItem = Get-DashboardLockoutItem -Sam $Sam
+    if (-not $session -and -not $lockoutItem) { $StatusText.Text = 'Sign in to an AD environment to unlock accounts that the AD Lockout Monitor does not list.'; return }
     if ($script:DashboardUnlockState.Operation) { $StatusText.Text = 'Another unlock is still running.'; return }
     $config = $null
     try { $config = Get-Content -LiteralPath (Join-Path $script:LockoutRuntimeRoot 'config.json') -Raw | ConvertFrom-Json } catch { }
     if ($config -and $config.PSObject.Properties['UnlockEnabled'] -and -not [bool]$config.UnlockEnabled) { $StatusText.Text = 'Unlock is disabled in the AD Lockout Monitor settings (UnlockEnabled).'; return }
     $answer = [Windows.MessageBox]::Show($window, "Unlock the account '$Sam'?`n`nIt is unlocked with your AD2 (T2) or AD3 (T3) account, as in the Console, and recorded in the unlock audit log.", 'Unlock account', [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Question)
     if ($answer -ne [Windows.MessageBoxResult]::Yes) { return }
+    if ($lockoutItem) {
+        # Direct route (same as the Console), independent of the AD environment sign-in.
+        $type = switch ([string]$lockoutItem.Tier) { 'T2' { 'AD2' } 'T3' { 'AD3' } default { $null } }
+        if (-not $type) { $StatusText.Text = "'$Sam' is not a T2/T3 account. Unlock it from the AD Lockout Monitor Console."; return }
+        $credential = Get-SupportToolsAdminCredential -Type $type
+        if (-not $credential) {
+            if (-not (Request-DashboardAdminSignIn -Type $type)) { return }
+            $credential = Get-SupportToolsAdminCredential -Type $type
+            if (-not $credential) { return }
+        }
+        $hint = $null
+        if ($config -and $config.PSObject.Properties['PreferredDirectoryServer'] -and $config.PreferredDirectoryServer) { $hint = [string]$config.PreferredDirectoryServer }
+        elseif ($session -and $session.Profile.DomainController) { $hint = [string]$session.Profile.DomainController }
+        $directRequest = @{
+            Sam = $Sam; ObjectGuid = [string]$lockoutItem.ObjectGuid; DistinguishedName = [string]$lockoutItem.DistinguishedName
+            Credential = $credential; DirectoryHint = $hint; RuntimeRoot = $script:LockoutRuntimeRoot
+            ModuleRoot = (Join-Path $Global:ToolRoot 'ADLockoutMonitor\Modules')
+        }
+        $StatusText.Text = "Unlocking $Sam with $($credential.UserName)..."
+        try {
+            $null = Start-SupportToolsBackgroundRead -Dispatcher $window.Dispatcher -State $script:DashboardUnlockState `
+                -Worker ${function:Invoke-DashboardDirectUnlockRead} -Arguments @($directRequest) -Context $Sam `
+                -OnSuccess {
+                    param($Result, $Context)
+                    $outcome = @($Result)[0]
+                    if ($outcome -and $outcome.Success) {
+                        $script:UnlockedSams[$Context.ToLowerInvariant()] = [datetime]::UtcNow
+                        $StatusText.Text = "Unlocked $Context."
+                        Update-DashboardLockouts
+                        if ($SearchBox.Text.Trim().Length -ge 2 -and $ResultsCard.Visibility -eq [Windows.Visibility]::Visible) { Start-DashboardSearch }
+                    }
+                    else {
+                        $StatusText.Text = "Could not unlock $Context."
+                        Show-Message ("Could not unlock '$Context':`n" + $(if ($outcome) { $outcome.Error } else { 'No result.' })) 'Unlock account' 'Error'
+                    }
+                } `
+                -OnError {
+                    param($Failure, $Context)
+                    $message = Get-SupportToolsErrorMessage -ErrorRecord $Failure
+                    Write-SupportToolsLog -Level Warning -Message "Dashboard unlock failed: $message"
+                    $StatusText.Text = "Could not unlock $Context."
+                    Show-Message ("Could not unlock '$Context':`n$message") 'Unlock account' 'Error'
+                }
+        }
+        catch { $StatusText.Text = "Could not unlock $Sam`: $($_.Exception.Message)" }
+        return
+    }
     $StatusText.Text = "Unlocking $Sam..."
     $operator = if ($session.Credential) { [string]$session.Credential.UserName } else { [Environment]::UserName }
     $request = @{
@@ -1231,7 +1312,7 @@ function Update-DashboardLockouts {
         else {
             $health = Get-Content -LiteralPath $healthPath -Raw | ConvertFrom-Json
             $fresh = $health.LastHeartbeatUtc -and (([datetime]::UtcNow - ([datetime]$health.LastHeartbeatUtc).ToUniversalTime()).TotalMinutes -lt 10)
-            $items = if ($fresh) { @((Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json).Items) } else { @() }
+            $items = if ($fresh) { @((Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json).Items) } else { @() }
         }
     }
     catch { return }

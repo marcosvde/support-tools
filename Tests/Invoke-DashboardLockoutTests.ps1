@@ -6,7 +6,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'Start-dashboard.ps1'), [ref]$null, [ref]$null)
 $assignment = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -match '\$xaml$' })[0]
 . ([scriptblock]::Create($assignment.Extent.Text))
-foreach ($name in 'Add-DashboardResultRow', 'Update-DashboardLockouts', 'Invoke-DashboardUnlockRead', 'ConvertTo-DashboardLdapValue') {
+foreach ($name in 'Add-DashboardResultRow', 'Update-DashboardLockouts', 'Invoke-DashboardUnlockRead', 'Invoke-DashboardDirectUnlockRead', 'Get-DashboardLockoutItem', 'ConvertTo-DashboardLdapValue') {
     $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
     . ([scriptblock]::Create($function.Extent.Text))
 }
@@ -86,6 +86,23 @@ try {
     function Invoke-SupportToolsAdCommand { param($Context, $Command, $Parameters) if ($Command -eq 'Get-ADUser') { if ($Parameters.ContainsKey('LDAPFilter')) { return @() } }; return $null }
     $threw = $false; try { Invoke-DashboardUnlockRead $request $null | Out-Null } catch { $threw = $true }
     Assert-Test $threw 'An unknown account must fail before any write.'
+    # Direct route (no AD environment sign-in): item lookup from the Agent state, unlock through the Console's layer.
+    Write-State ([datetime]::UtcNow) @((New-Item2 'jsilva' 'o1' | ForEach-Object { $_.ObjectGuid = [guid]::NewGuid().ToString(); $_ }))
+    $item = Get-DashboardLockoutItem -Sam 'JSILVA'
+    Assert-Test ($item -and $item.ObjectGuid -and $item.Tier -eq 'T2') 'A listed lockout must be found (case-insensitive) with its ObjectGuid and tier.'
+    Assert-Test ($null -eq (Get-DashboardLockoutItem -Sam 'nobody')) 'An unlisted account must not be found.'
+    $script:DirectCalls = @()
+    function Get-ADLockoutPdc { param($PreferredServer) $script:DirectCalls += "pdc:$PreferredServer"; 'pdc01' }
+    function Invoke-ADLockoutAccountUnlock { param($ObjectGuid, $Pdc, $Credential, $UnlockServer) $script:DirectCalls += "unlock:$ObjectGuid|$UnlockServer"; [pscustomobject]@{ UnlockSucceeded = $true; VerifiedUnlocked = $true; Server = $UnlockServer; Error = $null } }
+    $script:Audit = @()
+    $direct = @{ Sam = 'jsilva'; ObjectGuid = $item.ObjectGuid; DistinguishedName = $item.DistinguishedName; Credential = $ad2; DirectoryHint = 'dc-br'; RuntimeRoot = $runtime; ModuleRoot = 'x' }
+    $r = Invoke-DashboardDirectUnlockRead $direct $null
+    Assert-Test ($r.Success -and ($script:DirectCalls -contains "unlock:$($item.ObjectGuid)|dc-br") -and ($script:DirectCalls -contains 'pdc:dc-br')) 'The direct unlock must run on the preferred directory server without any AD environment session.'
+    Assert-Test ($script:Audit.Count -eq 1 -and $script:Audit[0].Result -eq 'Success' -and $script:Audit[0].By -eq 'ELCORP\AD2_tech') 'The direct unlock must be audited with the administrative account.'
+    function Invoke-ADLockoutAccountUnlock { param($ObjectGuid, $Pdc, $Credential, $UnlockServer) [pscustomobject]@{ UnlockSucceeded = $false; VerifiedUnlocked = $false; Server = $UnlockServer; Error = 'Unlock-ADAccount failed: Insufficient access rights' } }
+    $script:Audit = @()
+    $r = Invoke-DashboardDirectUnlockRead $direct $null
+    Assert-Test ((-not $r.Success) -and $r.Error -match 'Insufficient' -and $script:Audit[0].Result -eq 'Failed') 'A refused direct unlock must report the error and be audited as failed.'
     "PASS: $script:count lockout dashboard assertions; alert card, badge, new-lockout notice, stale Agent, unlock verification, refusal and audit."
 }
 finally {
