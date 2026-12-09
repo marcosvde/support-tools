@@ -124,9 +124,12 @@ function Test-SupportToolsManagedPath {
     param([string]$Path)
     $pathText = $Path.Replace('/', '\')
     if ($pathText -match '(^|\\)(Tests|Docs|output|tmp|\.git|\.codex|\.agents)(\\|$)' -or $pathText -match '(?i)(\.bak|\.settings\.|EntraLapsBrowserChoice|config\.json)') { return $false }
-    if ($pathText -in @('release.json','payload-manifest.json','Start-dashboard.ps1','Launch-Dashboard.vbs','Update-SupportTools.ps1','README.md','README_DashboardLauncher.txt','README_Updates.md','Instalar.ps1','Instalar.cmd','Desinstalar.ps1','Coletar-Logs.ps1','Coletar-Logs.cmd','Diagnose-Startup.ps1','Diagnose-Startup.cmd')) { return $true }
+    if ($pathText -in @('release.json','payload-manifest.json','Start-dashboard.ps1','Launch-Dashboard.vbs','Update-SupportTools.ps1','README.md','README_DashboardLauncher.txt','README_Updates.md','Instalar.ps1','Instalar.cmd','Desinstalar.ps1','Coletar-Logs.ps1','Coletar-Logs.cmd','Diagnose-Startup.ps1','Diagnose-Startup.cmd','Core\KnownIssues.txt')) { return $true }
     if ($pathText -in @('PrinterManagement\Data\PrinterCatalog.csv','PrinterManagement\Data\DriverCatalog.draft.json','PrinterManagement\Data\DriverCatalog.review.csv','EmployeePortal\Employee Portal.html','ScreenConnect\InstallerProvenance.json','ADLockoutMonitor\Config\config.default.json')) { return $true }
     if ($pathText -like 'Tools\*.ps1') { return $true }
+    # Files added by later releases: scripts, launchers and text at the root, and the JSON/text data of Core and the monitor.
+    # Settings, logs and per-computer data are excluded by the first rule. Every file is still verified by SHA-256 against the manifest.
+    if ($pathText -match '^[^\\]+\.(ps1|cmd|vbs)$' -or $pathText -match '^Core\\[^\\]+\.(json|txt)$' -or $pathText -match '^ADLockoutMonitor\\Config\\[^\\]+\.json$') { return $true }
     return ($pathText -match '^(Core|ADTools|ADLockoutMonitor|EmployeePortal|GlobalProtect|LAPSLookup|Labzilla|NetworkDrives|PrinterManagement|RemoveApps|ScreenConnect)\\' -and $pathText -notmatch '\\(Data|teraterm|APPS)\\' -and [IO.Path]::GetExtension($pathText) -in @('.ps1','.psm1','.cs','.txt'))
 }
 

@@ -166,7 +166,7 @@ function Invoke-PrinterLocalInstallRequest {
         if(-not (Test-RunningAsAdministrator)){throw 'Windows administrator approval is required for the local installer.'}
         $catalog=@(Import-Csv -LiteralPath (Join-Path $ToolRoot 'PrinterManagement\Data\PrinterCatalog.csv')|Where-Object {$_.PRINTER -ceq $Request.PrinterId})
         if($catalog.Count -ne 1){throw 'The local catalog printer is missing or ambiguous.'}
-        $draft=Get-Content -LiteralPath (Join-Path $ToolRoot 'PrinterManagement\Data\DriverCatalog.draft.json') -Raw -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop
+        $draft=Get-Content -LiteralPath (Join-Path $ToolRoot 'PrinterManagement\Data\DriverCatalog.draft.json') -Raw -Encoding UTF8 -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop
         $reviews=Import-Csv -LiteralPath (Join-Path $ToolRoot 'PrinterManagement\Data\DriverCatalog.review.csv')
         $key='{0}|{1}' -f $catalog[0].BRAND,$catalog[0].MODEL
         $driverProperty=$draft.PSObject.Properties[$key]

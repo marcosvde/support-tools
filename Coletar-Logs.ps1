@@ -33,6 +33,10 @@ try {
     }
     $audit = Join-Path $monitor 'logs'
     if (Test-Path -LiteralPath $audit) { Copy-Item -LiteralPath $audit -Destination (Join-Path $stage 'ADLockoutMonitor\logs') -Recurse -Force -ErrorAction SilentlyContinue }
+    try {
+        Import-Module (Join-Path $root 'Core\SupportTools.KnownIssues.psm1') -ErrorAction Stop
+        [IO.File]::WriteAllText((Join-Path $stage 'analysis.txt'), (Format-SupportToolsLogAnalysis -Analysis @(Get-SupportToolsLogAnalysis -Days 7)))
+    } catch { [IO.File]::WriteAllText((Join-Path $stage 'analysis.txt'), "Analysis unavailable: $($_.Exception.Message)") }
     $desktop = [Environment]::GetFolderPath('Desktop')
     $zip = Join-Path $desktop ('SupportTools-logs-{0}-{1}.zip' -f $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd-HHmmss'))
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force

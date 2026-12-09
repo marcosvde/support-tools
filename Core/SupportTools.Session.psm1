@@ -104,7 +104,7 @@ function Read-SupportToolsSavedAdminStore {
     $file = Get-SupportToolsSavedAdminStorePath -Path $Path
     if (-not (Test-Path -LiteralPath $file)) { return @{} }
     try {
-        $data = Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $data = Get-Content -LiteralPath $file -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
         $entries = @{}
         foreach ($type in 'AD2', 'AD3') {
             $entry = if ($data.PSObject.Properties[$type]) { $data.$type } else { $null }

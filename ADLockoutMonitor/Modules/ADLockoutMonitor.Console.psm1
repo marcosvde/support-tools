@@ -375,7 +375,7 @@ function Initialize-ADLockoutConsoleConfiguration {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$RuntimeRoot, [Parameter(Mandatory)][string]$DefaultConfigPath)
     $configPath = Join-Path $RuntimeRoot 'config.json'
-    $defaultConfig = Get-Content -LiteralPath $DefaultConfigPath -Raw | ConvertFrom-Json -ErrorAction Stop
+    $defaultConfig = Get-Content -LiteralPath $DefaultConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
     if (-not (Test-Path -LiteralPath $configPath)) {
         Write-AtomicJsonDocument -Path $configPath -InputObject $defaultConfig
     }

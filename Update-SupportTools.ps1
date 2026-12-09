@@ -6,6 +6,7 @@ Add-Type -AssemblyName PresentationFramework
 Import-Module (Join-Path $root 'Core\SupportTools.Distribution.psm1') -Force
 Import-Module (Join-Path $root 'Core\SupportTools.Version.psm1') -Force
 Import-Module (Join-Path $root 'Core\SupportTools.Background.psm1') -Force
+Import-Module (Join-Path $root 'Core\SupportTools.Logging.psm1') -Force
 $state = @{ Operation = $null }; $script:AvailableRelease = $null; $script:UpdateSubmitted = $false
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Support Tools Updates" Width="830" Height="410" MinWidth="700" MinHeight="360" WindowStartupLocation="CenterScreen" Background="#F4F7FB">
@@ -27,6 +28,11 @@ function Invoke-UpdateWorker {
     if($Request.Kind -eq 'Check') {
         # An https source (GitHub Releases) is mirrored into a local cache first; the same checks then run on it.
         $local=$Request.Source
+        if($local -match '^https://' -and $Request.Installed){
+            # Light check first: only latest.json is read. The package is downloaded only when something newer exists.
+            $light=Get-SupportToolsAvailableVersion -Source $local
+            if([version]$light.Version -le [version]$Request.Installed){ return [pscustomobject]@{Version=$light.Version;Build=$light.Build;Source=$local} }
+        }
         if($local -match '^https://'){$local=Sync-SupportToolsRemoteFeed -Url $local}
         $release=Get-SupportToolsLatestRelease $local
         return [pscustomobject]@{Version=$release.Descriptor.Version;Build=$release.Descriptor.Build;Source=$local}
@@ -38,13 +44,13 @@ function Invoke-UpdateWorker {
 }
 function Start-UpdateOperation($Kind) {
     if($state.Operation){return}
-    $request=@{Kind=$Kind;Module=(Join-Path $root 'Core\SupportTools.Distribution.psm1');Root=$root;Source=$sourceBox.Text;Build=''}
+    $request=@{Kind=$Kind;Module=(Join-Path $root 'Core\SupportTools.Distribution.psm1');Root=$root;Source=$sourceBox.Text;Build='';Installed=$(try{[string](Get-SupportToolsVersionInfo $root 'Updater').Suite}catch{$null})}
     if($Kind -eq 'Install'){$request.Build=$script:AvailableRelease.Build;$request.Source=$script:AvailableRelease.Source;$script:UpdateSubmitted=$true}
-    $save.IsEnabled=$false;$check.IsEnabled=$false;$install.IsEnabled=$false;$sourceBox.IsEnabled=$false;$progress.Visibility='Visible';$status.Text=if($Kind -eq 'Check'){'Checking the company update folder...'}else{'Verifying, backing up and updating application files...'}
+    $save.IsEnabled=$false;$check.IsEnabled=$false;$install.IsEnabled=$false;$sourceBox.IsEnabled=$false;$progress.Visibility='Visible';$status.Text=if($Kind -eq 'Check'){'Checking for updates...'}else{'Verifying, backing up and updating application files...'}
     try {
         $null=Start-SupportToolsBackgroundRead -Dispatcher $window.Dispatcher -State $state -Worker ${function:Invoke-UpdateWorker} -Arguments @($request) -OnSuccess {
             param($Result,$Context)
-            if($Result -is [string]){$status.Text=$Result + ' Close this updater and reopen the dashboard.';$script:AvailableRelease=$null}
+            if($Result -is [string]){$status.Text=$Result + ' Reopening the dashboard...';$script:AvailableRelease=$null;$script:Relaunch=$true}
             else {
                 $script:AvailableRelease=$Result
                 $current=Get-SupportToolsVersionInfo $root 'Updater'
@@ -55,10 +61,17 @@ function Start-UpdateOperation($Kind) {
             }
         } -OnError {
             param($Failure,$Context)
-            $status.Text=$Failure.Exception.Message;$script:AvailableRelease=$null
+            $message=$Failure.Exception.Message
+            if($message -match 'unmanaged data'){$message+=' This installation is too old to update itself to this release. Download the latest SupportTools zip from the GitHub release page and run Instalar.cmd once; it keeps your settings, and updates work normally afterwards.'}
+            try{ Write-SupportToolsLog -Level Error -Message ('Updater failed: '+$Failure.Exception.Message) }catch{}
+            $status.Text=$message;$script:AvailableRelease=$null
         } -OnFinished {
             param($Context)
             $script:UpdateSubmitted=$false;$save.IsEnabled=$true;$check.IsEnabled=$true;$sourceBox.IsEnabled=$true;$progress.Visibility='Collapsed'
+            if($script:Relaunch){
+                $script:Relaunch=$false
+                try{ Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wscript.exe') -ArgumentList ('"'+(Join-Path $root 'Launch-Dashboard.vbs')+'"'); $window.Close() }catch{ $status.Text+=' Close this updater and reopen the dashboard.' }
+            }
         }
     } catch {$script:UpdateSubmitted=$false;$save.IsEnabled=$true;$check.IsEnabled=$true;$sourceBox.IsEnabled=$true;$progress.Visibility='Collapsed';$status.Text=$_.Exception.Message}
 }
@@ -76,4 +89,5 @@ $install.Add_Click({
     if([Windows.MessageBox]::Show($window,('Install Support Tools '+$script:AvailableRelease.Version+'? Close all other tools first.'),'Confirm Update','YesNo','Question') -eq 'Yes'){Start-UpdateOperation 'Install'}
 })
 $window.Add_Closing({param($sender,$eventArgs)if($script:UpdateSubmitted){$eventArgs.Cancel=$true;[Windows.MessageBox]::Show($window,'Wait for the update or rollback to finish.','Update In Progress')|Out-Null}else{Stop-SupportToolsBackgroundRead -State $state}})
+$window.Add_ContentRendered({ $null=$window.Dispatcher.BeginInvoke([Action]{ if($check.IsEnabled){ Start-UpdateOperation 'Check' } },[Windows.Threading.DispatcherPriority]::ApplicationIdle) })
 $null=$window.ShowDialog()

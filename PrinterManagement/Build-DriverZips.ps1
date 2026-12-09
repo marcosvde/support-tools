@@ -27,7 +27,7 @@ if (-not (Test-Path -LiteralPath $DraftPath)) {
 
 New-Item -ItemType Directory -Path $ZipRoot -Force | Out-Null
 
-$draft = Get-Content -LiteralPath $DraftPath -Raw | ConvertFrom-Json
+$draft = Get-Content -LiteralPath $DraftPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $entries = @($draft.PSObject.Properties)
 if ($Filter) {
     $entries = @($entries | Where-Object { $_.Name -like "*$Filter*" })

@@ -3,7 +3,11 @@
 # EssilorLuxottica Support Tools - Portable dashboard
 # =====================================================================
 
-Add-Type @"
+function Initialize-DashboardWin32 {
+    # Compiling the native helper costs about half a second, so the launcher (which already starts PowerShell
+    # hidden) sets SUPPORTTOOLS_LAUNCHER and the helper is compiled after the window is on screen.
+    if ('Win32' -as [type]) { return }
+    Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public class Win32 {
@@ -12,7 +16,11 @@ public class Win32 {
     [DllImport("kernel32.dll")] public static extern int GetConsoleWindow();
 }
 "@
-[Win32]::ShowWindow([Win32]::GetConsoleWindow(), 0)
+}
+if (-not $env:SUPPORTTOOLS_LAUNCHER) {
+    Initialize-DashboardWin32
+    [Win32]::ShowWindow([Win32]::GetConsoleWindow(), 0)
+}
 
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName System.Windows.Forms
@@ -44,7 +52,7 @@ $Global:SupportToolsEnvironment = Get-SupportToolsEnvironment -Root $Global:Tool
 $Global:Tools = @(
     @{ Key = "ADTools"; RequiresDirectory = $true; Label = "AD Tools"; Category = "Identity & AD"; Path = "ADTools\ADTools_GUI.ps1"; Description = "Manage AD users and computers" },
     @{ Key = "LAPS"; RequiresDirectory = $true; Label = "LAPS Lookup"; Category = "Identity & AD"; Path = "LAPSLookup\LAPSLookup_GUI.ps1"; Description = "Retrieve local admin passwords" },
-    @{ Key = "ADLockoutMonitor"; RequiresDirectory = $true; Label = "AD Lockout Monitor"; Category = "Identity & AD"; Path = "ADLockoutMonitor\ADLockoutMonitor_Console.ps1"; Description = "Monitor lockouts and Agent health" },
+    @{ Key = "ADLockoutMonitor"; Label = "AD Lockout Monitor"; Category = "Identity & AD"; Path = "ADLockoutMonitor\ADLockoutMonitor_Console.ps1"; Description = "Monitor lockouts and Agent health" },
     @{ Key = "RemoveApps"; Label = "Remove Apps"; Category = "Device Support"; Path = "RemoveApps\RemoveApps_GUI.ps1"; Description = "Remove built-in Windows apps" },
     @{ Key = "ScreenConnect"; Label = "ScreenConnect"; Category = "Device Support"; Path = "ScreenConnect\InstallScreenConnect_GUI.ps1"; Description = "Deploy the remote support client" },
     @{ Key = "GlobalProtect"; RequiresDirectory = $true; Label = "GlobalProtect Portal"; Category = "Device Support"; Path = "GlobalProtect\UpdateGlobalProtectPortal_GUI.ps1"; Description = "Update VPN portal settings" },
@@ -140,6 +148,7 @@ function Set-ProcessWindowForeground {
             $Process.Refresh()
             if ($Process.HasExited) { return }
             if ($Process.MainWindowHandle -ne [IntPtr]::Zero) {
+                Initialize-DashboardWin32
                 [Win32]::ShowWindow($Process.MainWindowHandle.ToInt32(), 9) | Out-Null
                 [Win32]::SetForegroundWindow($Process.MainWindowHandle) | Out-Null
                 return
@@ -1215,7 +1224,7 @@ function Start-DashboardUnlock {
     if (-not $session -and -not $lockoutItem) { $StatusText.Text = 'Sign in to an AD environment to unlock accounts that the AD Lockout Monitor does not list.'; return }
     if ($script:DashboardUnlockState.Operation) { $StatusText.Text = 'Another unlock is still running.'; return }
     $config = $null
-    try { $config = Get-Content -LiteralPath (Join-Path $script:LockoutRuntimeRoot 'config.json') -Raw | ConvertFrom-Json } catch { }
+    try { $config = Get-Content -LiteralPath (Join-Path $script:LockoutRuntimeRoot 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
     if ($config -and $config.PSObject.Properties['UnlockEnabled'] -and -not [bool]$config.UnlockEnabled) { $StatusText.Text = 'Unlock is disabled in the AD Lockout Monitor settings (UnlockEnabled).'; return }
     $answer = [Windows.MessageBox]::Show($window, "Unlock the account '$Sam'?`n`nIt is unlocked with your AD2 (T2) or AD3 (T3) account, as in the Console, and recorded in the unlock audit log.", 'Unlock account', [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Question)
     if ($answer -ne [Windows.MessageBoxResult]::Yes) { return }
@@ -1310,7 +1319,7 @@ function Update-DashboardLockouts {
         $statePath = Join-Path $script:LockoutRuntimeRoot 'current-lockouts.json'
         if (-not ((Test-Path -LiteralPath $healthPath) -and (Test-Path -LiteralPath $statePath))) { $items = @() }
         else {
-            $health = Get-Content -LiteralPath $healthPath -Raw | ConvertFrom-Json
+            $health = Get-Content -LiteralPath $healthPath -Raw -Encoding UTF8 | ConvertFrom-Json
             $fresh = $health.LastHeartbeatUtc -and (([datetime]::UtcNow - ([datetime]$health.LastHeartbeatUtc).ToUniversalTime()).TotalMinutes -lt 10)
             $items = if ($fresh) { @((Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json).Items) } else { @() }
         }
@@ -1453,6 +1462,7 @@ $window.Add_ContentRendered({
     $window.Activate() | Out-Null
 })
 
+function Initialize-DashboardVersionBar {
 Import-Module (Join-Path $PSScriptRoot 'Core\SupportTools.Version.psm1') -ErrorAction Stop
 $versionBar = Add-SupportToolsVersionBar -Window $window -Root $PSScriptRoot -Tool 'Dashboard'
 $versionBar.Margin = '20,10,20,0'
@@ -1478,6 +1488,13 @@ $updateButton.Add_Click({
         $window.Close()
     } catch { Show-Message $_.Exception.Message 'Updates' 'Error' }
 })
+}
+$script:VersionBarDone = $false
+$window.Add_ContentRendered({
+    if ($script:VersionBarDone) { return }
+    $script:VersionBarDone = $true
+    $null = $window.Dispatcher.BeginInvoke([Action]{ Initialize-DashboardVersionBar; Initialize-DashboardWin32 }, [System.Windows.Threading.DispatcherPriority]::Background)
+})
 # Environment sign-in is requested before the dashboard opens. Cancelling keeps the
 # dashboard usable; AD tools then ask for it when they are opened.
 # While the selector is open, warm up Active Directory for the last used (direct) domain
@@ -1490,8 +1507,18 @@ try {
 # Right after the environment, the AD2/AD3 accounts remembered on this computer are restored
 # silently (checked against the domain first). Without a remembered AD2 it is asked once;
 # cancel to skip it and sign in later from the dashboard bar.
-$null = Request-DashboardEnvironment
-if (Get-SupportToolsSavedAdminCredential -Type AD3) { $null = Request-DashboardAdminSignIn -Type AD3 -Silent }
-if (Get-SupportToolsSavedAdminCredential -Type AD2) { $null = Request-DashboardAdminSignIn -Type AD2 -Silent }
-if (-not (Get-SupportToolsAdminCredential -Type AD2)) { $null = Request-DashboardAdminSignIn -Type AD2 }
+# The dashboard window is shown first (fast start); the sign-ins run right after it is on screen.
+$script:StartupSignInDone = $false
+$window.Add_ContentRendered({
+    if ($script:StartupSignInDone) { return }
+    $script:StartupSignInDone = $true
+    $null = $window.Dispatcher.BeginInvoke([Action]{
+        $StatusText.Text = 'Restoring sign-ins...'
+        $null = Request-DashboardEnvironment
+        if (Get-SupportToolsSavedAdminCredential -Type AD3) { $null = Request-DashboardAdminSignIn -Type AD3 -Silent }
+        if (Get-SupportToolsSavedAdminCredential -Type AD2) { $null = Request-DashboardAdminSignIn -Type AD2 -Silent }
+        if (-not (Get-SupportToolsAdminCredential -Type AD2)) { $null = Request-DashboardAdminSignIn -Type AD2 }
+        Update-DashboardStatus
+    }, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
+})
 $window.ShowDialog() | Out-Null

@@ -12,6 +12,7 @@ If Not fso.FolderExists(logDir) Then fso.CreateFolder logDir
 On Error GoTo 0
 errFile = logDir & "\startup-last.err.txt"
 cmd = "cmd.exe /d /c """"" & psPath & """ -NoProfile -STA -WindowStyle Hidden -File """ & scriptPath & """ 2>""" & errFile & """"""
+shell.Environment("Process")("SUPPORTTOOLS_LAUNCHER") = "1"
 started = Timer
 shell.Run cmd, 0, True
 ' A run that ends within a minute with error output is a failed start: tell the technician where the details are.

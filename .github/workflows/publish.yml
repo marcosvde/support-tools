@@ -55,7 +55,7 @@ jobs:
 
       - name: Offline tests
         run: |
-          foreach ($test in 'Distribution', 'Installer', 'Session', 'DashboardSearch') {
+          foreach ($test in 'Distribution', 'Installer', 'Diagnostics', 'Session', 'DashboardSearch') {
             & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File ".\Tests\Invoke-${test}Tests.ps1"
             if ($LASTEXITCODE -ne 0) { throw "Test failed: $test" }
           }
@@ -79,6 +79,8 @@ jobs:
           New-Item -ItemType Directory assets -Force | Out-Null
           Copy-Item output\feed\latest.json assets\
           Get-ChildItem output\feed\releases -Recurse -File | ForEach-Object { Copy-Item $_.FullName assets\ -Force }
+          # Stable download name for the first installation or for installations too old to update themselves.
+          Copy-Item (Get-ChildItem assets -Filter 'SupportTools-*.zip' | Select-Object -First 1).FullName assets\SupportTools-latest.zip
           Get-ChildItem assets | Format-Table Name, Length
 
       - name: Create release

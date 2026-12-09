@@ -421,7 +421,7 @@ function Load-PortalBrowserPreference {
         $settingsPath = Get-PortalBrowserSettingsPath
         if (-not (Test-Path -LiteralPath $settingsPath)) { return }
 
-        $settings = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json -ErrorAction Stop
+        $settings = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
         if ($settings.PortalBrowser) {
             Set-PortalBrowserSelection -BrowserName ([string]$settings.PortalBrowser)
         }

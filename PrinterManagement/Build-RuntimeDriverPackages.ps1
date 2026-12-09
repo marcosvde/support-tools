@@ -21,7 +21,7 @@ if (-not (Test-Path -LiteralPath $CatalogPath -PathType Leaf)) {
     exit 1
 }
 
-$catalog = Get-Content -LiteralPath $CatalogPath -Raw | ConvertFrom-Json
+$catalog = Get-Content -LiteralPath $CatalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $missing = @(
     $catalog.PSObject.Properties | ForEach-Object {
         $entry = $_.Value

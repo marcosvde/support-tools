@@ -1,0 +1,96 @@
+{
+    "Schema":  1,
+    "Description":  "Catalog of known Support Tools problems. Runtime entries explain errors found in logs; code rules are checked by Tools\\Invoke-SupportToolsCodeDiagnostics.ps1. When a new error appears in the field, add it here (Pattern is a .NET regex) so the next occurrence is explained automatically and, for code rules, can never ship again.",
+    "RuntimeIssues":  [
+                          {
+                              "Id":  "graph-module-missing",
+                              "Pattern":  "Missing Microsoft Graph PowerShell module",
+                              "Title":  "Microsoft Graph PowerShell module not installed",
+                              "Cause":  "The Microsoft sign-in and device lookups need Microsoft.Graph.Authentication and Microsoft.Graph.Identity.DirectoryManagement, which are not part of the release.",
+                              "Fix":  "Press Microsoft SIGN IN in the dashboard and accept the per-user installation, or run: Install-Module Microsoft.Graph.Authentication, Microsoft.Graph.Identity.DirectoryManagement -Scope CurrentUser"
+                          },
+                          {
+                              "Id":  "ad-insufficient-access",
+                              "Pattern":  "Insufficient access rights|insufficient access",
+                              "Title":  "The account has no right to change the target object",
+                              "Cause":  "The personal account (T0) cannot unlock or change T2/T3 objects. T2 accounts need the AD2 account and T3 accounts the AD3 account.",
+                              "Fix":  "Sign in the matching AD2 / AD3 account in the dashboard (AD2 LOGIN / AD3 LOGIN) and try again."
+                          },
+                          {
+                              "Id":  "ad-module-missing",
+                              "Pattern":  "ActiveDirectory module|Import-ADLockoutActiveDirectoryModule|Get-ADUser\u0027 is not recognized|term \u0027Get-AD",
+                              "Title":  "ActiveDirectory PowerShell module (RSAT) not available",
+                              "Cause":  "The computer does not have the Remote Server Administration Tools for Active Directory.",
+                              "Fix":  "Install the optional feature \u0027RSAT: Active Directory Domain Services and Lightweight Directory Services Tools\u0027 (Settings \u003e Optional features, or Add-WindowsCapability as administrator)."
+                          },
+                          {
+                              "Id":  "release-file-missing",
+                              "Pattern":  "config\\.default\\.json|Cannot find path .*\\\\Core\\\\|Could not find file .*SupportTools",
+                              "Title":  "A file of the application is missing from this installation",
+                              "Cause":  "The installation is incomplete or an older release did not ship the file.",
+                              "Fix":  "Update to the latest release (UPDATE in the dashboard) or run Instalar.cmd from the latest SupportTools zip over the installation."
+                          },
+                          {
+                              "Id":  "manifest-checksum-propagation",
+                              "Pattern":  "Release manifest checksum failed",
+                              "Title":  "Release feed not consistent yet",
+                              "Cause":  "GitHub was still propagating a freshly published release, so latest.json and files.json came from different versions.",
+                              "Fix":  "Wait a minute and check again."
+                          },
+                          {
+                              "Id":  "bad-credentials",
+                              "Pattern":  "unknown user name or bad password|logon failure|The server has rejected the client credentials|AcceptSecurityContext error",
+                              "Title":  "Credentials rejected by the domain controller",
+                              "Cause":  "Wrong password, expired password, or the account is locked.",
+                              "Fix":  "Sign in again with the correct account (the remembered password may be outdated; untick Remember and retype it)."
+                          },
+                          {
+                              "Id":  "directory-unreachable",
+                              "Pattern":  "Unable to contact the server|server is not operational|ADWS|9389|RPC server is unavailable",
+                              "Title":  "Domain controller unreachable",
+                              "Cause":  "No network path to the domain controller (VPN off, wrong server name, firewall).",
+                              "Fix":  "Connect the VPN / corporate network, then use FIND DOMAIN CONTROLLERS in the environment dialog to pick a reachable server."
+                          },
+                          {
+                              "Id":  "script-execution-blocked",
+                              "Pattern":  "running scripts is disabled|cannot be loaded because|is not digitally signed",
+                              "Title":  "PowerShell execution policy or file block",
+                              "Cause":  "Files downloaded from the internet are marked as blocked, or the execution policy is restrictive.",
+                              "Fix":  "Run Instalar.cmd (it unblocks the files), or Unblock-File on the extracted folder."
+                          },
+                          {
+                              "Id":  "tool-closed-at-start",
+                              "Pattern":  "closed right after opening",
+                              "Title":  "A tool closed right after it was opened",
+                              "Cause":  "The tool raised a startup error; the details follow in the same log entry and in Logs\\startup-*.err.txt.",
+                              "Fix":  "Read the quoted error, look it up in this catalog, or send the Coletar-Logs ZIP to support."
+                          },
+                          {
+                              "Id":  "keyboard-focus-wam",
+                              "Pattern":  "Unable to disable Graph WAM login",
+                              "Title":  "Microsoft sign-in may use the Windows account broker",
+                              "Cause":  "The Graph SDK ignored DisableLoginByWAM.",
+                              "Fix":  "Informational: sign in normally; if the window does not appear, update Microsoft.Graph.Authentication."
+                          }
+                      ],
+    "CodeRules":  [
+                      {
+                          "Id":  "utf8-json-read",
+                          "Severity":  "Warning",
+                          "Pattern":  "Get-Content(?![^\\r\\n|]*-Encoding)[^\\r\\n|]*-Raw[^\\r\\n|]*\\|\\s*ConvertFrom-Json",
+                          "FileFilter":  "*.ps1;*.psm1",
+                          "Title":  "JSON read without -Encoding UTF8",
+                          "Why":  "Windows PowerShell 5.1 reads BOM-less UTF-8 as ANSI, so names with accents appear garbled (for example \u0027João\u0027 became \u0027JoÃ£o\u0027 in the lockout card).",
+                          "Fix":  "Add -Encoding UTF8 to Get-Content."
+                      },
+                      {
+                          "Id":  "hidden-start-without-error-capture",
+                          "Severity":  "Warning",
+                          "Pattern":  "Start-Process[^\\r\\n`]*-WindowStyle Hidden(?![^\\r\\n]*-RedirectStandardError)[^\\r\\n`]*$",
+                          "FileFilter":  "Start-dashboard.ps1",
+                          "Title":  "Hidden process started without capturing its errors",
+                          "Why":  "A hidden tool that fails at startup shows nothing to the technician and leaves no log.",
+                          "Fix":  "Use Start-DashboardToolProcess (captures stderr and reports an early exit)."
+                      }
+                  ]
+}

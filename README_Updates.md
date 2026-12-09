@@ -77,3 +77,13 @@ The update source can also be an `https://` address instead of a shared folder, 
 5. Uninstall from Apps & features (or run `Desinstalar.ps1` in the install folder). Settings and logs under `%LOCALAPPDATA%\EssilorLuxotticaSupportTools` are kept.
 
 Options: `Instalar.ps1 -Target <folder>`, `-NoShortcuts`, `-NoUninstallEntry`, `-NoLaunch`.
+
+## Installations older than 1.2.6
+
+Releases up to 1.2.5 cannot update themselves to newer ones (their update rules reject files added later). Run this once in Windows PowerShell on the computer; it downloads the latest package and runs the installer, keeping the settings:
+
+```powershell
+$z = Join-Path $env:TEMP 'SupportTools-latest.zip'; $d = Join-Path $env:TEMP 'SupportTools-latest'; Invoke-WebRequest 'https://github.com/marcosvde/support-tools/releases/latest/download/SupportTools-latest.zip' -OutFile $z -UseBasicParsing; Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue; Expand-Archive $z $d -Force; & (Join-Path $d 'Instalar.cmd')
+```r
+
+From 1.2.7 on, new files in a release are accepted by every installation, so UPDATE works normally.

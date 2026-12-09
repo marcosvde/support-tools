@@ -745,7 +745,7 @@ function Invoke-ADLockoutProductionRuleEditorApplyInteractionTest {
     if (@($ruleEditorState.Scopes).Count -ne 2 -or (@($ruleEditorState.Scopes | ForEach-Object { $_.ScopeId } | Sort-Object) -join ',') -ne (@($draftBeforeCancel | ForEach-Object { $_.ScopeId } | Sort-Object) -join ',')) { throw 'Cancel changed the actual Rule Editor draft.' }
     $RuleNameBox.Text = 'Production interaction draft save'
     $SaveRuleButton.RaiseEvent((New-Object Windows.RoutedEventArgs([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
-    $rawSavedConfig = Get-Content -LiteralPath (Join-Path $RuntimeRoot 'config.json') -Raw | ConvertFrom-Json
+    $rawSavedConfig = Get-Content -LiteralPath (Join-Path $RuntimeRoot 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $rawSavedValidation = Test-ADLockoutMonitorConfiguration -Configuration $rawSavedConfig
     Write-Host ('Rule Editor Apply diagnostic raw save: rule count=' + @($rawSavedConfig.MonitoringRules).Count + '; validation=' + $rawSavedValidation.IsValid + '; errors=' + ($rawSavedValidation.Errors -join ' | '))
     $savedConfig = Initialize-ADLockoutConsoleConfiguration -RuntimeRoot $RuntimeRoot -DefaultConfigPath (Join-Path $PSScriptRoot 'Config\config.default.json')

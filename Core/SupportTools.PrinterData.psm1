@@ -24,7 +24,7 @@ function Import-SupportToolsPrinterData {
     }
 
     $printerRows = @(Import-Csv -LiteralPath $PrinterCatalogPath -ErrorAction Stop)
-    $draftJson = Get-Content -LiteralPath $DriverCatalogDraftPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $draftJson = Get-Content -LiteralPath $DriverCatalogDraftPath -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
     $draftEntries = @($draftJson.PSObject.Properties | ForEach-Object {
         $value = $_.Value
         [pscustomobject]@{

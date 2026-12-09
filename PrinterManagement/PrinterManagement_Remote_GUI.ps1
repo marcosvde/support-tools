@@ -2467,7 +2467,7 @@ catch {
                     throw "Scheduled task timed out before writing a result."
                 }
 
-                return (Get-Content -Path $resultPath -Raw | ConvertFrom-Json)
+                return (Get-Content -Path $resultPath -Raw -Encoding UTF8 | ConvertFrom-Json)
             }
             finally {
                 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
