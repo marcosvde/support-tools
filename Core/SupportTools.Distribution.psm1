@@ -71,7 +71,11 @@ function Invoke-SupportToolsHttpDownload {
     # HttpWebRequest starts faster than Invoke-WebRequest and the size limit is enforced while streaming.
     param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Destination, [long]$MaxBytes = 512MB)
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+    # The release descriptor must never come from a proxy or CDN cache: a stale latest.json hides new versions.
+    if ($Url -match '/latest\.json$') { $Url = $Url + '?nocache=' + [guid]::NewGuid().ToString('N') }
     $request = [Net.HttpWebRequest]::Create($Url)
+    $request.CachePolicy = New-Object Net.Cache.RequestCachePolicy([Net.Cache.RequestCacheLevel]::BypassCache)
+    $request.Headers.Add('Cache-Control', 'no-cache')
     $request.Timeout = 30000; $request.ReadWriteTimeout = 30000; $request.UserAgent = 'SupportTools-Updater'
     $request.Proxy = [Net.WebRequest]::GetSystemWebProxy()
     if ($request.Proxy) { $request.Proxy.Credentials = [Net.CredentialCache]::DefaultCredentials }
