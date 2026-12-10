@@ -1195,12 +1195,21 @@ function Invoke-DashboardAgentEnsureRead {
     param($Request, $Progress)
     $ErrorActionPreference = 'Stop'
     Import-Module -Name $Request.ConsoleModulePath -Force -ErrorAction Stop
-    Start-ADLockoutMonitorAgentIfNeeded -RuntimeRoot $Request.RuntimeRoot
+    Start-ADLockoutMonitorAgentIfNeeded -RuntimeRoot $Request.RuntimeRoot -NetworkCredential $Request.Credential -Domain $Request.Domain
 }
 
 function Start-DashboardAgentEnsure {
     # Silent: the monitor Agent must run on every computer that opens the dashboard. Result goes to the log only.
-    $request = @{ RuntimeRoot = $script:LockoutRuntimeRoot; ConsoleModulePath = (Join-Path $Global:ToolRoot 'ADLockoutMonitor\Modules\ADLockoutMonitor.Console.psm1') }
+    $request = @{ RuntimeRoot = $script:LockoutRuntimeRoot; ConsoleModulePath = (Join-Path $Global:ToolRoot 'ADLockoutMonitor\Modules\ADLockoutMonitor.Console.psm1'); Credential = $null; Domain = '' }
+    try {
+        # Direct route only: a jump server is reached from the Console, not from the Agent.
+        $environment = Get-SupportToolsSession
+        if ($environment -and $environment.Credential -and -not $environment.Profile.JumpServer) {
+            $request.Credential = $environment.Credential
+            $controller = [string]$environment.Profile.DomainController
+            if ($controller -match '^[^.]+\.(.+)$') { $request.Domain = $Matches[1] }
+        }
+    } catch { }
     try {
         $null = Start-SupportToolsBackgroundRead -Dispatcher $window.Dispatcher -State $script:AgentEnsureState `
             -Worker ${function:Invoke-DashboardAgentEnsureRead} -Arguments @($request) `

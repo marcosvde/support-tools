@@ -1,17 +1,22 @@
 ﻿{
     "Schema":  1,
-    "Version":  "1.1.0",
-    "Build":  "1.1.0-20261209142734",
+    "Version":  "1.2.95",
+    "Build":  "1.2.95-20261210124818",
     "Files":  [
                   {
                       "Path":  "ADLockoutMonitor\\ADLockoutMonitor_Agent.ps1",
-                      "Hash":  "D3BFCF8E5DA90DB930ADF095B68BDCDD805EB2EC073FFE3CBDA5263C772461DC",
-                      "Length":  19855
+                      "Hash":  "BD46E49A18785F4708CCEFDDC41BA98B8B27B66572E1E80723405C41ACF3F26A",
+                      "Length":  23708
                   },
                   {
                       "Path":  "ADLockoutMonitor\\ADLockoutMonitor_Console.ps1",
-                      "Hash":  "295CD58C226DDDF41E26620DF35D521E5423EF7CE549A79C9B48DCAA6399A9A8",
-                      "Length":  90595
+                      "Hash":  "7C37BA926AA9C34E647D63D81A619B5A22732F029C897D48592CE4D6DD9BDE4F",
+                      "Length":  108378
+                  },
+                  {
+                      "Path":  "ADLockoutMonitor\\Config\\config.default.json",
+                      "Hash":  "C6BBF8CA979214B57425496AF81BB105732987B1E1A9E6E97019590D17750041",
+                      "Length":  657
                   },
                   {
                       "Path":  "ADLockoutMonitor\\Deploy-ADLockoutMonitorPilotRuntime.ps1",
@@ -25,18 +30,18 @@
                   },
                   {
                       "Path":  "ADLockoutMonitor\\Modules\\ADLockoutMonitor.Ad.psm1",
-                      "Hash":  "2C468A1D765C0094A8F75A2155FD600C8EA12A7FDAC4B325B7FC612A79B7BB7A",
-                      "Length":  18067
+                      "Hash":  "6532C1739122D370C5358B87ABCF202ED51EFCC198ADA0270F1E9419D2883B0D",
+                      "Length":  19034
                   },
                   {
                       "Path":  "ADLockoutMonitor\\Modules\\ADLockoutMonitor.Console.psm1",
-                      "Hash":  "77A2E49F4012140C0BF703C57357ACF546212AC6D77DE2D74EE46E434D01AF93",
-                      "Length":  23384
+                      "Hash":  "0EFDF9E6C525271C7336E041B99C8370C5EE0A85F379F6250E71ACC7607B8D5C",
+                      "Length":  39108
                   },
                   {
                       "Path":  "ADLockoutMonitor\\Modules\\ADLockoutMonitor.Core.psm1",
-                      "Hash":  "75308A6149FD7920ABE327903824646E6AD6905806BF67BB6A7953456989DD69",
-                      "Length":  18206
+                      "Hash":  "89F2563E07F7DCDAB618E29CADB017F59109F927D24E1C5A56522D0349663460",
+                      "Length":  18997
                   },
                   {
                       "Path":  "ADLockoutMonitor\\Modules\\ADLockoutMonitor.Notifications.psm1",
@@ -60,13 +65,28 @@
                   },
                   {
                       "Path":  "ADTools\\ADTools_GUI.ps1",
-                      "Hash":  "BC8E9ADEC7B7A6F62472B0ED0D72459CF8266D77ADF3E29501C35A27393FD33D",
-                      "Length":  65304
+                      "Hash":  "269BAE221E7401A09D4CA2D7DE7AE00D7EDC2280F936CDFB9894010AF454B7FF",
+                      "Length":  65899
                   },
                   {
                       "Path":  "ADTools\\README_ADTools_GUI.txt",
                       "Hash":  "FE150757BFFA0547AFF1452E86B0652120A466D0F68639938B2201048FF40217",
                       "Length":  9907
+                  },
+                  {
+                      "Path":  "Coletar-Logs.cmd",
+                      "Hash":  "5B5AB701FC71A9C945606238BCE4CD541B659A490D3E1D83F50718762408A6C9",
+                      "Length":  143
+                  },
+                  {
+                      "Path":  "Coletar-Logs.ps1",
+                      "Hash":  "0AA1A7B5B27FB9E4B58C58854264374981F5DEE45DE3BDC1E6CFE42501EFE160",
+                      "Length":  5622
+                  },
+                  {
+                      "Path":  "Core\\KnownIssues.txt",
+                      "Hash":  "06B19D0CC5EB1F1781F356F899D4F142CAB1A4715609C21246BCE50899D84700",
+                      "Length":  8142
                   },
                   {
                       "Path":  "Core\\SupportTools.ActiveDirectory.psm1",
@@ -90,13 +110,13 @@
                   },
                   {
                       "Path":  "Core\\SupportTools.Diagnostics.psm1",
-                      "Hash":  "408B017C6D987965D07B597486AA5A8CB9432238AA19881CA1DA4E697E4962ED",
-                      "Length":  5122
+                      "Hash":  "0949F5BA8F6BFF8E7A55DCDFEBE3A7AA2993AFFEF6E41497E3E60A933B476200",
+                      "Length":  6229
                   },
                   {
                       "Path":  "Core\\SupportTools.Distribution.psm1",
-                      "Hash":  "450A4BBB3837AA9DB20A2FC718F371F5786452A26EC0FAE58CA5FD834B948905",
-                      "Length":  28515
+                      "Hash":  "3AEBBC8DB41FDD2093FA12DD6842A7359BADE9A4A23AA1E843AF6068604D532B",
+                      "Length":  35756
                   },
                   {
                       "Path":  "Core\\SupportTools.EntraLookup.psm1",
@@ -120,8 +140,13 @@
                   },
                   {
                       "Path":  "Core\\SupportTools.JumpServer.psm1",
-                      "Hash":  "36CAD6D2BECF3573A496BAE226F951697262E41B324A6C99888146CEC79D1ED7",
-                      "Length":  23497
+                      "Hash":  "F9F469E8632802E110E2EDDC4AD71F2BA8B79E612FD77C7688DF5B49FC31461B",
+                      "Length":  31312
+                  },
+                  {
+                      "Path":  "Core\\SupportTools.KnownIssues.psm1",
+                      "Hash":  "9265EECAB87FA4B77884FE6C9A655E5989B76C0E74DFDB6E2E100F1EA37B0084",
+                      "Length":  5359
                   },
                   {
                       "Path":  "Core\\SupportTools.Laps.psm1",
@@ -134,9 +159,19 @@
                       "Length":  1737
                   },
                   {
+                      "Path":  "Core\\SupportTools.NetOnly.psm1",
+                      "Hash":  "936EBE1F69DA65947233E4F08ABA99B269D096E092FBD376FBB6F5F2F1C16442",
+                      "Length":  5960
+                  },
+                  {
                       "Path":  "Core\\SupportTools.Paths.psm1",
                       "Hash":  "753C3686B97C9DC7E26930DB3E5BEFD1EC3624E8DFD072C70E6D2667BF370F2F",
                       "Length":  1255
+                  },
+                  {
+                      "Path":  "Core\\SupportTools.Prerequisites.psm1",
+                      "Hash":  "8F41034DD1650089D9A2D2E702521568FB3EDDC9220CE3A321C182D7EDA3886A",
+                      "Length":  1922
                   },
                   {
                       "Path":  "Core\\SupportTools.PrinterCatalog.psm1",
@@ -145,8 +180,8 @@
                   },
                   {
                       "Path":  "Core\\SupportTools.PrinterData.psm1",
-                      "Hash":  "EA608E0903C46F3F6C8E974A77B884BE246BB22AE02828709E12FB5A3223F2F2",
-                      "Length":  1768
+                      "Hash":  "4B542BC8EA34F42CEA4E6DEB858E3B34384E376CD66FE04258F052C077DCFFB2",
+                      "Length":  1783
                   },
                   {
                       "Path":  "Core\\SupportTools.PrinterRemoteInventory.psm1",
@@ -155,13 +190,33 @@
                   },
                   {
                       "Path":  "Core\\SupportTools.Session.psm1",
-                      "Hash":  "8B877531E8BB337D190652A8746B6D63BE864D32F2120CEAB0F62E7D8FC84C16",
-                      "Length":  8326
+                      "Hash":  "C1BDA24EC708C0916808B449AE4996FF3A4F85A5339D83462866FA97BE05FE2E",
+                      "Length":  8341
+                  },
+                  {
+                      "Path":  "Core\\SupportTools.Theme.psm1",
+                      "Hash":  "54529BDB19AC2C14C46010EAACD26881253941E89502F3078C2B172B4B011A49",
+                      "Length":  28570
                   },
                   {
                       "Path":  "Core\\SupportTools.Version.psm1",
-                      "Hash":  "27A365C08ECDFE1690F38836C963B00BAD2961946BA028CCF03F8E9271AB0CCF",
-                      "Length":  4011
+                      "Hash":  "3C7147E01E07888B97E68F603E8B1A5243ECCDB42897902A101CEB01CDFC3C64",
+                      "Length":  8796
+                  },
+                  {
+                      "Path":  "Desinstalar.ps1",
+                      "Hash":  "B828C10EC31FC641BEC7EBCB918F21136EF6B68275A234B3705EFA0DAD38301A",
+                      "Length":  2356
+                  },
+                  {
+                      "Path":  "Diagnose-Startup.cmd",
+                      "Hash":  "8112E6698E15B5CED537068DF07971A1C860E789641FCFDB019F1D9F4CA13DA6",
+                      "Length":  349
+                  },
+                  {
+                      "Path":  "Diagnose-Startup.ps1",
+                      "Hash":  "3091FC0399B9756ED8BF6F2AB863DEC3A55B428EFE6D73B1BC5F24F9F4C716CC",
+                      "Length":  2202
                   },
                   {
                       "Path":  "EmployeePortal\\Employee Portal.html",
@@ -189,6 +244,16 @@
                       "Length":  65367
                   },
                   {
+                      "Path":  "Instalar.cmd",
+                      "Hash":  "691F84BD863DE61D854E0D2325CBA9E66BF0D19CFF138B9574C167F53B9AB19B",
+                      "Length":  218
+                  },
+                  {
+                      "Path":  "Instalar.ps1",
+                      "Hash":  "33E5EE43D8BD72EF014E8BC1B3A658247270B30902FB7D885F7323356FFF0EDC",
+                      "Length":  8660
+                  },
+                  {
                       "Path":  "Labzilla\\InstallLabzilla_GUI.ps1",
                       "Hash":  "35C1CE59A9A4641C89C465AFCC56186DD37A0EFA3265B476D1C9D49DEDB46EFB",
                       "Length":  65241
@@ -200,8 +265,8 @@
                   },
                   {
                       "Path":  "LAPSLookup\\LAPSLookup_GUI.ps1",
-                      "Hash":  "BD161638E86F56D610D9C44272256E3CF25CCC3C6DF63FF8D916687EA668D123",
-                      "Length":  35905
+                      "Hash":  "565D0FDFB7A8097CFC5BB3BDF707B27E9EDB08519D055F660B28C226F594F2FE",
+                      "Length":  36512
                   },
                   {
                       "Path":  "LAPSLookup\\README_LAPSLookup_GUI.txt",
@@ -210,8 +275,8 @@
                   },
                   {
                       "Path":  "Launch-Dashboard.vbs",
-                      "Hash":  "53420B1E7D0A11BD67F05D52CBFB6CEDC1706C00D476CF15681CC38AD03ACDC7",
-                      "Length":  561
+                      "Hash":  "249C8EECF063726FF876047E4083CCBFF150D7B3285F12E0891587ED471F2537",
+                      "Length":  1538
                   },
                   {
                       "Path":  "NetworkDrives\\NetworkDrives_GUI.ps1",
@@ -230,13 +295,13 @@
                   },
                   {
                       "Path":  "PrinterManagement\\Build-DriverZips.ps1",
-                      "Hash":  "0A051C6ADD568899EECBE104C6D18AE29AB34F452E80D2C6B3C3408CC18991B6",
-                      "Length":  4605
+                      "Hash":  "229404AA137EB8B45C3F6FD0D173BE582873505143FCD5209FCA1524A69A2335",
+                      "Length":  4753
                   },
                   {
                       "Path":  "PrinterManagement\\Build-RuntimeDriverPackages.ps1",
-                      "Hash":  "5C6DCE9EBBB02644355A9783141BDF01EA7A4DC76B8FC179EE18946FE009FE62",
-                      "Length":  2054
+                      "Hash":  "01462F1FEAE9334BF785CF854571F4FDD70A89486C2AF67767FEE6BD35F3CBC7",
+                      "Length":  2069
                   },
                   {
                       "Path":  "PrinterManagement\\Data\\DriverCatalog.draft.json",
@@ -290,8 +355,8 @@
                   },
                   {
                       "Path":  "PrinterManagement\\PrinterManagement_Remote_GUI.ps1",
-                      "Hash":  "AF37E3858E656B9605850ADBF2BE23FCDF5B8828D09DA840F9C4E7966D7B35EF",
-                      "Length":  289361
+                      "Hash":  "3B96621911BDD5E44C31A2049DECA5AC682E8D92176E3A97C7E94D615465C5C6",
+                      "Length":  289408
                   },
                   {
                       "Path":  "PrinterManagement\\README_PrinterManagement_Remote_GUI.txt",
@@ -310,8 +375,8 @@
                   },
                   {
                       "Path":  "PrinterManagement\\SupportTools.PrinterLocalInstall.psm1",
-                      "Hash":  "7507D52006E29FE971F1CF7969D5CCCD6D8DC2A5CEFEC7CD1D37ED5EC76BF045",
-                      "Length":  14809
+                      "Hash":  "7DB8E29FEB6789CB0D3ADDC7F8ACDE36688E261E08B26A7F1ABE786DC17DFD39",
+                      "Length":  14824
                   },
                   {
                       "Path":  "PrinterManagement\\SupportTools.PrinterOutputBins.ps1",
@@ -355,13 +420,13 @@
                   },
                   {
                       "Path":  "README_Updates.md",
-                      "Hash":  "172720A45A6E81203A7F49C26F163F616CBCE0EAB326A761682BCC9EE866CE43",
-                      "Length":  6575
+                      "Hash":  "834218FE5DCDD544B2E6378236187FBCD6CBA30F92E2E23A3D14E52E996FAE21",
+                      "Length":  10154
                   },
                   {
                       "Path":  "release.json",
-                      "Hash":  "1FF98F9E9EF260BBE73ACC9796F20E07B5BE44B8C3378DB3FF3FC5AE0CF2D4BF",
-                      "Length":  3727
+                      "Hash":  "F4CCBCB832FB32F163953B1B0180A972EE27F63ECD6B78BCFBCF0D52BA32C251",
+                      "Length":  3741
                   },
                   {
                       "Path":  "RemoveApps\\RemoveApps_GUI.ps1",
@@ -390,13 +455,18 @@
                   },
                   {
                       "Path":  "Start-dashboard.ps1",
-                      "Hash":  "29D7CC46B773789215FAEA9EC609A7804100B6112DFB4C235408AEDAB486424D",
-                      "Length":  49993
+                      "Hash":  "775CA152C52F521906BBB84B6D9E8602A5E7BED238941AD4F34D8D790610E884",
+                      "Length":  106268
                   },
                   {
                       "Path":  "Tools\\Build-SupportToolsRelease.ps1",
-                      "Hash":  "209DE054A4335CB4759D68FFDBB61EC0A18E329F2EE235337224606A44A8D39F",
-                      "Length":  8496
+                      "Hash":  "868D1550308EDB406CDB0F1903FECC5CC236E0A6B82CFFEBC6EB0C75979AEC7B",
+                      "Length":  8790
+                  },
+                  {
+                      "Path":  "Tools\\Invoke-SupportToolsCodeDiagnostics.ps1",
+                      "Hash":  "D29ECAD4E2E6EEB2AA16C25DDCE001A8F806757F205A5BCB44E5FC1B73E45AE5",
+                      "Length":  6159
                   },
                   {
                       "Path":  "Tools\\Restore-SupportToolsUpdate.ps1",
@@ -405,8 +475,8 @@
                   },
                   {
                       "Path":  "Update-SupportTools.ps1",
-                      "Hash":  "2A648523C6AB89ECBFC5E5410B231E6BF2EB5F26C717AB2783233A3C5D8376D7",
-                      "Length":  6295
+                      "Hash":  "10A18E51FB8E61454DC0147DFB23491014026726A673C4EB74AA218AE708D0A9",
+                      "Length":  9515
                   }
               ]
 }

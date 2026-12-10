@@ -246,11 +246,27 @@ function Register-ADLockoutMonitorAgentTask {
 
 function Start-ADLockoutMonitorAgentProcess {
     # Fallback when a scheduled task cannot be registered: run the read-only Agent hidden for the current session.
+    # With -Credential (computer outside the domain, for example Full Entra ID on the VPN) the Agent starts with
+    # network-only credentials, like "runas /netonly": the domain account is used only to reach Active Directory, is
+    # never written to disk, and the Agent stays read-only.
     [CmdletBinding()]
-    param()
+    param([pscredential]$Credential, [string]$Domain)
     $agentPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'ADLockoutMonitor_Agent.ps1'
     if (-not (Test-Path -LiteralPath $agentPath -PathType Leaf)) { throw "Agent script not found: $agentPath" }
     $powershellPath = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if ($Credential) {
+        Import-Module (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Core\SupportTools.NetOnly.psm1') -Force -ErrorAction Stop
+        $started = Start-SupportToolsNetOnlyProcess -Credential $Credential -Domain $Domain -FilePath $powershellPath `
+            -Arguments ('-NoProfile -WindowStyle Hidden -File "{0}" -AgentExecutionContext Manual' -f $agentPath) -WorkingDirectory (Split-Path -Parent $agentPath)
+        Start-Sleep -Seconds 4
+        $alive = [bool](Get-Process -Id $started.ProcessId -ErrorAction SilentlyContinue)
+        if (-not $alive) {
+            Write-ADLockoutSupportLog -Level Warning -Message "The network-only Agent ended right after starting (form $($started.Form)). It exits at once when another Agent of this user is already running."
+            return
+        }
+        Write-ADLockoutSupportLog -Level Info -Message "Agent started with network-only credentials (process $($started.ProcessId), form $($started.Form))."
+        return
+    }
     $errorFile = Join-Path $env:LOCALAPPDATA 'EssilorLuxotticaSupportTools\Logs\agent-start.err.txt'
     if (-not (Test-Path -LiteralPath (Split-Path -Parent $errorFile))) { [void](New-Item -ItemType Directory -Path (Split-Path -Parent $errorFile) -Force) }
     $process = Start-Process -FilePath $powershellPath -ArgumentList ('-NoProfile -WindowStyle Hidden -File "{0}" -AgentExecutionContext Manual' -f $agentPath) -WindowStyle Hidden -RedirectStandardError $errorFile -PassThru
@@ -271,23 +287,57 @@ function Start-ADLockoutMonitorAgentProcess {
     Write-ADLockoutSupportLog -Level Info -Message "Agent started directly (process $($process.Id)); no scheduled task could be registered."
 }
 
+function Test-ADLockoutComputerInDomain {
+    [CmdletBinding()]
+    param()
+    try { return [bool](Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).PartOfDomain } catch { return $true }
+}
+
+function Stop-ADLockoutMonitorAgentProcess {
+    # Stops this user's Agent process(es) so a network-only Agent can take over the per-user mutex.
+    [CmdletBinding()]
+    param()
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    foreach ($candidate in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'ADLockoutMonitor_Agent' })) {
+        try {
+            $owner = Invoke-CimMethod -InputObject $candidate -MethodName GetOwner -ErrorAction Stop
+            if ($owner -and ('{0}\{1}' -f $owner.Domain, $owner.User) -ieq $me) { Stop-Process -Id $candidate.ProcessId -Force -ErrorAction Stop }
+        } catch { }
+    }
+    Start-Sleep -Milliseconds 800
+}
+
 function Start-ADLockoutMonitorAgentIfNeeded {
     # Used by the dashboard on every start so the Agent runs on any computer without anyone pressing a button.
     # A fresh heartbeat means nothing to do. Otherwise the existing scheduled task is started when there is one;
     # when there is none (or it cannot be started) the read-only Agent is started hidden for this session. The
     # per-user mutex makes a second start harmless. Registering a logon task stays an explicit action in the Console.
     [CmdletBinding()]
-    param([string]$RuntimeRoot = (Join-Path $env:LOCALAPPDATA 'EssilorLuxotticaSupportTools\ADLockoutMonitor'), [int]$FreshSeconds = 180)
+    param([string]$RuntimeRoot = (Join-Path $env:LOCALAPPDATA 'EssilorLuxotticaSupportTools\ADLockoutMonitor'), [int]$FreshSeconds = 180, [pscredential]$NetworkCredential, [string]$Domain)
+    # A computer outside the domain (Full Entra ID on the VPN) has no domain identity: the Agent needs the signed-in
+    # environment account as a network-only credential (nothing is stored). Computers in the domain keep their own identity.
+    $useNetworkCredential = [bool]($NetworkCredential -and -not (Test-ADLockoutComputerInDomain))
     try {
         $healthPath = Join-Path $RuntimeRoot 'agent-health.json'
         if (Test-Path -LiteralPath $healthPath) {
             $health = Get-Content -LiteralPath $healthPath -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($health.PSObject.Properties['LastHeartbeatUtc'] -and $health.LastHeartbeatUtc) {
                 $age = ([datetime]::UtcNow - ([datetime]$health.LastHeartbeatUtc).ToUniversalTime()).TotalSeconds
-                if ($age -lt $FreshSeconds) { return 'Running' }
+                if ($age -lt $FreshSeconds) {
+                    # Running, but unable to reach the directory with this computer's own identity: hand over to a network-only Agent.
+                    $message = if ($health.PSObject.Properties['Message']) { [string]$health.Message } else { '' }
+                    $cannotReach = ($health.Status -in 'Degraded', 'Critical') -and ($message -match '(?i)Unable to (contact|discover)|server is not operational|access is denied|not authenticated|logon failure|unknown user name')
+                    if (-not ($useNetworkCredential -and $cannotReach)) { return 'Running' }
+                    Write-ADLockoutSupportLog -Level Info -Message 'The Agent cannot reach the directory with this computer identity; restarting it with network-only credentials.'
+                    Stop-ADLockoutMonitorAgentProcess
+                }
             }
         }
     } catch { }
+    if ($useNetworkCredential) {
+        try { Start-ADLockoutMonitorAgentProcess -Credential $NetworkCredential -Domain $Domain; return 'StartedNetOnly' }
+        catch { Write-ADLockoutSupportLog -Level Warning -Message "Network-only start failed, trying the normal start: $($_.Exception.Message)" }
+    }
     try {
         Start-ScheduledTask -TaskName 'ADLockoutMonitor-Agent' -TaskPath '\EssilorLuxotticaTools\' -ErrorAction Stop
         Write-ADLockoutSupportLog -Level Info -Message 'Dashboard started the existing Agent scheduled task.'
@@ -539,4 +589,4 @@ function Get-ADLockoutConsoleHealthDisplay {
     return [pscustomobject]@{ Status=$Health.Status; IsStale=$false; Message=$Health.Message }
 }
 
-Export-ModuleMember -Function Start-ADLockoutMonitorAgentIfNeeded, Write-ADLockoutSupportLog, New-ADLockoutLockPopup, Enable-ADLockoutBackgroundTaskStatus, Request-ADLockoutTaskStatusRefresh, Get-ADLockoutCachedTaskStatus, Write-ADLockoutUnlockAuditEntry, Format-ADLockoutOperatorTimestamp, Format-ADLockoutOperatorDuration, Get-ADLockoutAgentTaskStatus, Start-ADLockoutMonitorAgentTask, Start-ADLockoutMonitorAgentTaskWithUac, Get-ADLockoutEnabledRuleIdSet, Test-ADLockoutItemInEnabledRuleScope, Get-ADLockoutOccurrenceSummaryIndex, Get-ADLockoutUniqueActiveItems, Get-ADLockoutOperatorRow, Get-ADLockoutConsoleDocument, Initialize-ADLockoutConsoleConfiguration, Save-ADLockoutConsoleConfiguration, Get-ADLockoutConsoleRuleById, Remove-ADLockoutConsoleRuleConfiguration, Get-ADLockoutConsoleHealthDisplay
+Export-ModuleMember -Function Start-ADLockoutMonitorAgentIfNeeded, Start-ADLockoutMonitorAgentProcess, Test-ADLockoutComputerInDomain, Stop-ADLockoutMonitorAgentProcess, Write-ADLockoutSupportLog, New-ADLockoutLockPopup, Enable-ADLockoutBackgroundTaskStatus, Request-ADLockoutTaskStatusRefresh, Get-ADLockoutCachedTaskStatus, Write-ADLockoutUnlockAuditEntry, Format-ADLockoutOperatorTimestamp, Format-ADLockoutOperatorDuration, Get-ADLockoutAgentTaskStatus, Start-ADLockoutMonitorAgentTask, Start-ADLockoutMonitorAgentTaskWithUac, Get-ADLockoutEnabledRuleIdSet, Test-ADLockoutItemInEnabledRuleScope, Get-ADLockoutOccurrenceSummaryIndex, Get-ADLockoutUniqueActiveItems, Get-ADLockoutOperatorRow, Get-ADLockoutConsoleDocument, Initialize-ADLockoutConsoleConfiguration, Save-ADLockoutConsoleConfiguration, Get-ADLockoutConsoleRuleById, Remove-ADLockoutConsoleRuleConfiguration, Get-ADLockoutConsoleHealthDisplay
