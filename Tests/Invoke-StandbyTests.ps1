@@ -15,7 +15,10 @@ try {
     $null = New-Item -ItemType Directory -Path (Join-Path $work 'Fake') -Force
     $marker = Join-Path $work 'marker.json'
     [IO.File]::WriteAllText((Join-Path $work 'Fake\Fake_GUI.ps1'), @'
-$info = [ordered]@{ ProcessId = $PID; Query = $env:SUPPORTTOOLS_QUERY; Stale = $env:SUPPORTTOOLS_STALE; Path = $env:PATH.Length -gt 0; Root = (Get-Variable Root -ErrorAction SilentlyContinue) -ne $null; Pipe = (Get-Variable Pipe -ErrorAction SilentlyContinue) -ne $null; ScriptRoot = $PSScriptRoot }
+function Get-FakeToolValue { 'resolved' }
+$closure = { Get-FakeToolValue }.GetNewClosure()
+$closureResult = try { & $closure } catch { 'FAILED: ' + $_.Exception.Message }
+$info = [ordered]@{ ClosureResult = $closureResult; ProcessId = $PID; Query = $env:SUPPORTTOOLS_QUERY; Stale = $env:SUPPORTTOOLS_STALE; Path = $env:PATH.Length -gt 0; Root = (Get-Variable Root -ErrorAction SilentlyContinue) -ne $null; Pipe = (Get-Variable Pipe -ErrorAction SilentlyContinue) -ne $null; ScriptRoot = $PSScriptRoot }
 [IO.File]::WriteAllText($env:STANDBY_TEST_MARKER, ($info | ConvertTo-Json -Compress))
 '@)
     [IO.File]::WriteAllText((Join-Path $work 'Fake\Throws_GUI.ps1'), "throw 'fake tool failed on purpose'")
@@ -55,6 +58,7 @@ $info = [ordered]@{ ProcessId = $PID; Query = $env:SUPPORTTOOLS_QUERY; Stale = $
     Assert-Test (Test-Path -LiteralPath $marker) 'the tool ran'
     $result = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
     Assert-Test ($result.ProcessId -eq $standby) 'the tool ran inside the standby process'
+    Assert-Test ($result.ClosureResult -eq 'resolved') "a GetNewClosure() handler finds the tool's own functions, as in a normal start ($($result.ClosureResult))"
     Assert-Test ($result.Query -eq 'query-for-the-tool') 'SUPPORTTOOLS_* variables are forwarded'
     Assert-Test (-not $result.Root -and -not $result.Pipe) 'host variables are not visible to the tool'
     Assert-Test ((Split-Path -Leaf $result.ScriptRoot) -eq 'Fake' -and (Test-Path -LiteralPath (Join-Path $result.ScriptRoot 'Fake_GUI.ps1'))) 'PSScriptRoot is the tool folder'

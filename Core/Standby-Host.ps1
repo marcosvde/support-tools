@@ -90,16 +90,14 @@ $null = [Windows.Markup.XamlReader]::Parse('<Window xmlns="http://schemas.micros
 $standbyJob = Wait-StandbyRequest -PipeName $Pipe -InstallRoot $Root -Parent $ParentPid -IdleLimitMinutes $IdleMinutes
 if (-not $standbyJob -or -not $standbyJob.ToolPath) { exit $(if ($standbyJob) { 1 } else { 0 }) }
 
-# The tool must not see this host's own variables.
-function Start-StandbyTool {
-    param([string]$StandbyToolPath, [string]$StandbyErrorFile)
-    try { & $StandbyToolPath }
-    catch {
-        Write-StandbyError $StandbyErrorFile ($_.Exception.Message + [Environment]::NewLine + $_.ScriptStackTrace)
-        exit 1
-    }
-}
+# The tool runs dot-sourced at the top level of this script, which is what a normal "powershell -File tool.ps1" start gives it:
+# the tools build event handlers with GetNewClosure() that call the tool's own functions, and those are only found from this scope
+# (running the tool from inside a function, or with "&", hides them). The host's own variables are removed first.
 $toolToRun = $standbyJob.ToolPath
 $errorFileToUse = $standbyJob.ErrorFile
 Remove-Variable -Name Pipe, Root, ParentPid, IdleMinutes, standbyJob -ErrorAction SilentlyContinue
-Start-StandbyTool -StandbyToolPath $toolToRun -StandbyErrorFile $errorFileToUse
+try { . $toolToRun }
+catch {
+    Write-StandbyError $errorFileToUse ($_.Exception.Message + [Environment]::NewLine + $_.ScriptStackTrace)
+    exit 1
+}

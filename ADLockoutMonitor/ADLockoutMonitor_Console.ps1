@@ -572,6 +572,21 @@ function Show-ADLockoutNewLockNotice {
 }
 
 function Refresh-ADLockoutConsole {
+    # -DeferHistory (first refresh after the window opens): health, rules and the active lockouts are shown at once and the history and
+    # notification grids, the slowest part, are filled right after, so the Console is usable immediately. -HistoryOnly is that second step.
+    param([switch]$DeferHistory, [switch]$HistoryOnly)
+    $applyHistory = {
+        param($Data)
+        $historyRows = @(@($Data.HistoryItems | Sort-Object LockoutUtc -Descending) | ForEach-Object { Get-ADLockoutOperatorRow -Item $_ -SummaryIndex $Data.SummaryIndex -ActiveIds $Data.ActiveIds -MonitoringRules $Data.MonitoringRules -Mode 'History' -LocationCache $script:OperatorRowLocationCache -NowUtc $Data.NowUtc -RecentlyUnlockedOccurrenceIds $script:RecentlyUnlockedOccurrenceIds })
+        $HistoryGrid.ItemsSource = $historyRows; Set-Visibility -Control $HistoryEmpty -Visible ($historyRows.Count -eq 0)
+        $NotificationsGrid.ItemsSource = @($Data.NotificationItems | Sort-Object CreatedUtc -Descending); Set-Visibility -Control $NotificationsEmpty -Visible (@($Data.NotificationItems).Count -eq 0)
+    }
+    if ($HistoryOnly) {
+        $pending = $script:PendingHistory
+        $script:PendingHistory = $null
+        if ($pending) { & $applyHistory $pending }
+        return
+    }
     $health = Get-ADLockoutConsoleDocument -ReadOnly -Path (Join-Path $RuntimeRoot 'agent-health.json') -Validator { param($document) $null -ne $document.PSObject.Properties['SchemaVersion'] -and $document.SchemaVersion -eq 1 -and $null -ne $document.PSObject.Properties['Status'] -and $null -ne $document.PSObject.Properties['LastHeartbeatUtc'] }
     $occurrences = Get-ADLockoutConsoleDocument -ReadOnly -Path (Join-Path $RuntimeRoot 'occurrences.json') -Validator { param($document) $null -ne $document.PSObject.Properties['SchemaVersion'] -and $document.SchemaVersion -eq 1 -and $null -ne $document.PSObject.Properties['Items'] }
     $currentLockouts = Get-ADLockoutConsoleDocument -ReadOnly -Path (Join-Path $RuntimeRoot 'current-lockouts.json') -Validator { param($document) $null -ne $document.PSObject.Properties['SchemaVersion'] -and $document.SchemaVersion -eq 1 -and $null -ne $document.PSObject.Properties['Items'] }
@@ -626,7 +641,6 @@ function Refresh-ADLockoutConsole {
         $script:LastUnlockNotifiedOccurrenceId = $null
     }
     $monitoringRules = @($consoleState.Configuration.MonitoringRules)
-    $sortedHistoryItems = @($historyItems | Sort-Object LockoutUtc -Descending)
     $refreshNowUtc = [datetime]::UtcNow
     $occurrenceSummaryIndex = Get-ADLockoutOccurrenceSummaryIndex -HistoryItems $historyItems -NowUtc $refreshNowUtc
     $enabledRuleIdSet = Get-ADLockoutEnabledRuleIdSet -MonitoringRules $monitoringRules
@@ -636,17 +650,23 @@ function Refresh-ADLockoutConsole {
     $unlockExpiryUtc = $refreshNowUtc.AddMinutes(-5)
     foreach ($staleKey in @($script:RecentlyUnlockedOccurrenceIds.Keys | Where-Object { $script:RecentlyUnlockedOccurrenceIds[$_] -lt $unlockExpiryUtc })) { $script:RecentlyUnlockedOccurrenceIds.Remove($staleKey) }
     $activeRows = @($uniqueActiveItems | ForEach-Object { Get-ADLockoutOperatorRow -Item $_ -SummaryIndex $occurrenceSummaryIndex -ActiveIds $activeIds -MonitoringRules $monitoringRules -Mode 'Active' -LocationCache $script:OperatorRowLocationCache -NowUtc $refreshNowUtc -RecentlyUnlockedOccurrenceIds $script:RecentlyUnlockedOccurrenceIds })
-    $historyRows = @($sortedHistoryItems | ForEach-Object { Get-ADLockoutOperatorRow -Item $_ -SummaryIndex $occurrenceSummaryIndex -ActiveIds $activeIds -MonitoringRules $monitoringRules -Mode 'History' -LocationCache $script:OperatorRowLocationCache -NowUtc $refreshNowUtc -RecentlyUnlockedOccurrenceIds $script:RecentlyUnlockedOccurrenceIds })
+    $historyData = @{ HistoryItems = $historyItems; SummaryIndex = $occurrenceSummaryIndex; ActiveIds = $activeIds; MonitoringRules = $monitoringRules; NowUtc = $refreshNowUtc; NotificationItems = $notificationItems }
     $keepSelectedIds = @{}
     foreach ($selectedRow in @($ActiveGrid.SelectedItems)) { if ($selectedRow -and $selectedRow.RawItem -and $selectedRow.RawItem.PSObject.Properties['OccurrenceId']) { $keepSelectedIds[[string]$selectedRow.RawItem.OccurrenceId] = $true } }
     $ActiveGrid.ItemsSource = $activeRows
     if ($SelectAllActiveBox.IsChecked) { $ActiveGrid.SelectAll() }
     elseif ($keepSelectedIds.Count -gt 0) { foreach ($row in $activeRows) { if ($row.RawItem.PSObject.Properties['OccurrenceId'] -and $keepSelectedIds.ContainsKey([string]$row.RawItem.OccurrenceId)) { [void]$ActiveGrid.SelectedItems.Add($row) } } }
     Set-Visibility -Control $ActiveEmpty -Visible ($activeRows.Count -eq 0)
-    $HistoryGrid.ItemsSource = $historyRows; Set-Visibility -Control $HistoryEmpty -Visible ($historyRows.Count -eq 0)
-    $NotificationsGrid.ItemsSource = @($notificationItems | Sort-Object CreatedUtc -Descending); Set-Visibility -Control $NotificationsEmpty -Visible ($notificationItems.Count -eq 0)
     Refresh-ADLockoutRulesGrid
     Set-Visibility -Control $DetailsEmpty -Visible ([string]::IsNullOrWhiteSpace($DetailsBox.Text))
+    if ($DeferHistory) {
+        $script:PendingHistory = $historyData
+        $null = $window.Dispatcher.BeginInvoke([Action]{ try { Refresh-ADLockoutConsole -HistoryOnly } catch { Report-ADLockoutConsoleUiError -Operation 'Loading history' -ErrorRecord $_ -StatusControl $RuleStatus } }, [System.Windows.Threading.DispatcherPriority]::Background)
+    }
+    else {
+        $script:PendingHistory = $null
+        & $applyHistory $historyData
+    }
 }
 
 if ($RunScopeSelectorInteractionTest) {
@@ -1113,7 +1133,7 @@ function Invoke-ADLockoutProductionUnlockDialogInteractionTest {
 }
 $ActiveGrid.Add_SelectionChanged({ try { if ($ActiveGrid.SelectedItem) { $DetailsBox.Text = $ActiveGrid.SelectedItem.RawItem | ConvertTo-Json -Depth 10; Set-Visibility -Control $DetailsEmpty -Visible $false } } catch { Report-ADLockoutConsoleUiError -Operation 'Displaying active lockout details' -ErrorRecord $_ -StatusControl $RuleStatus } }.GetNewClosure())
 $HistoryGrid.Add_SelectionChanged({ try { if ($HistoryGrid.SelectedItem) { $DetailsBox.Text = $HistoryGrid.SelectedItem.RawItem | ConvertTo-Json -Depth 10; Set-Visibility -Control $DetailsEmpty -Visible $false } } catch { Report-ADLockoutConsoleUiError -Operation 'Displaying lockout history details' -ErrorRecord $_ -StatusControl $RuleStatus } }.GetNewClosure())
-$window.Add_ContentRendered({ try { $ruleEditorState = $window.Tag.RuleEditorState; Reset-RuleEditor -State $ruleEditorState; Refresh-ADLockoutConsole } catch { Report-ADLockoutConsoleUiError -Operation 'Initializing Console' -ErrorRecord $_ -StatusControl $RuleStatus } }.GetNewClosure())
+$window.Add_ContentRendered({ try { $ruleEditorState = $window.Tag.RuleEditorState; Reset-RuleEditor -State $ruleEditorState; Refresh-ADLockoutConsole -DeferHistory } catch { Report-ADLockoutConsoleUiError -Operation 'Initializing Console' -ErrorRecord $_ -StatusControl $RuleStatus } }.GetNewClosure())
 $window.Add_Closing({
     param($sender, $eventArgs)
     try { $ruleEditorState = $window.Tag.RuleEditorState; if ((Test-RuleEditorHasUnsavedChanges -State $ruleEditorState) -and -not (Confirm-ADLockoutRuleEditorDiscard -State $ruleEditorState)) { $eventArgs.Cancel = $true } }
