@@ -86,6 +86,17 @@ $script:TaskStatusForce = $false
 function Enable-ADLockoutBackgroundTaskStatus { $script:TaskStatusBackground = $true }
 function Request-ADLockoutTaskStatusRefresh { $script:TaskStatusForce = $true }
 
+function Test-ADLockoutAgentRunsOutsideTask {
+    # True when a healthy heartbeat was written by a live Agent process. The Agent may run without the scheduled task
+    # (started by the dashboard, or with network-only credentials on a computer outside the domain).
+    [CmdletBinding()]
+    param($Health, [string]$Status)
+    if (-not $Health -or $Status -ne 'Healthy') { return $false }
+    if (-not $Health.PSObject.Properties['ProcessId'] -or -not $Health.ProcessId) { return $false }
+    $heartbeatProcess = Get-Process -Id ([int]$Health.ProcessId) -ErrorAction SilentlyContinue
+    return [bool]($heartbeatProcess -and $heartbeatProcess.ProcessName -eq 'powershell')
+}
+
 function Get-ADLockoutCachedTaskStatus {
     [CmdletBinding()]
     param([bool]$AgentIsStale = $false)
@@ -589,4 +600,4 @@ function Get-ADLockoutConsoleHealthDisplay {
     return [pscustomobject]@{ Status=$Health.Status; IsStale=$false; Message=$Health.Message }
 }
 
-Export-ModuleMember -Function Start-ADLockoutMonitorAgentIfNeeded, Start-ADLockoutMonitorAgentProcess, Test-ADLockoutComputerInDomain, Stop-ADLockoutMonitorAgentProcess, Write-ADLockoutSupportLog, New-ADLockoutLockPopup, Enable-ADLockoutBackgroundTaskStatus, Request-ADLockoutTaskStatusRefresh, Get-ADLockoutCachedTaskStatus, Write-ADLockoutUnlockAuditEntry, Format-ADLockoutOperatorTimestamp, Format-ADLockoutOperatorDuration, Get-ADLockoutAgentTaskStatus, Start-ADLockoutMonitorAgentTask, Start-ADLockoutMonitorAgentTaskWithUac, Get-ADLockoutEnabledRuleIdSet, Test-ADLockoutItemInEnabledRuleScope, Get-ADLockoutOccurrenceSummaryIndex, Get-ADLockoutUniqueActiveItems, Get-ADLockoutOperatorRow, Get-ADLockoutConsoleDocument, Initialize-ADLockoutConsoleConfiguration, Save-ADLockoutConsoleConfiguration, Get-ADLockoutConsoleRuleById, Remove-ADLockoutConsoleRuleConfiguration, Get-ADLockoutConsoleHealthDisplay
+Export-ModuleMember -Function Test-ADLockoutAgentRunsOutsideTask, Start-ADLockoutMonitorAgentIfNeeded, Start-ADLockoutMonitorAgentProcess, Test-ADLockoutComputerInDomain, Stop-ADLockoutMonitorAgentProcess, Write-ADLockoutSupportLog, New-ADLockoutLockPopup, Enable-ADLockoutBackgroundTaskStatus, Request-ADLockoutTaskStatusRefresh, Get-ADLockoutCachedTaskStatus, Write-ADLockoutUnlockAuditEntry, Format-ADLockoutOperatorTimestamp, Format-ADLockoutOperatorDuration, Get-ADLockoutAgentTaskStatus, Start-ADLockoutMonitorAgentTask, Start-ADLockoutMonitorAgentTaskWithUac, Get-ADLockoutEnabledRuleIdSet, Test-ADLockoutItemInEnabledRuleScope, Get-ADLockoutOccurrenceSummaryIndex, Get-ADLockoutUniqueActiveItems, Get-ADLockoutOperatorRow, Get-ADLockoutConsoleDocument, Initialize-ADLockoutConsoleConfiguration, Save-ADLockoutConsoleConfiguration, Get-ADLockoutConsoleRuleById, Remove-ADLockoutConsoleRuleConfiguration, Get-ADLockoutConsoleHealthDisplay

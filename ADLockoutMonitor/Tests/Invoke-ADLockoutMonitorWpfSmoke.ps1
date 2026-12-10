@@ -82,7 +82,7 @@ try {
     $productionWindow = [Windows.Markup.XamlReader]::Load($productionReader)
     $productionControls = Get-ADLockoutRequiredWpfControls -Window $productionWindow -Names @('HealthBanner','HealthDetail','HealthMessageValue','StartAgentButton')
     $refreshAst = $consoleAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Refresh-ADLockoutConsole' }, $true)
-    $presentationStatements = @($refreshAst.Body.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$(agentTaskStatus|showTaskMessageInBanner|HealthBanner|HealthDetail|HealthMessageValue|StartAgentButton)\b|^if \(\$agentTaskStatus\.State -eq ''Ready''|^Set-Visibility -Control \$StartAgentButton|\$HealthMessageValue\.Text \+=' })
+    $presentationStatements = @($refreshAst.Body.EndBlock.Statements | Where-Object { $_.Extent.Text -match '^\$(agentTaskStatus|agentRunsOutsideTask|showTaskMessageInBanner|HealthBanner|HealthDetail|HealthMessageValue|StartAgentButton)\b|^if \(\$agentTaskStatus\.State -eq ''Ready''|^Set-Visibility -Control \$StartAgentButton|\$HealthMessageValue\.Text \+=' })
     $presentationScript = [scriptblock]::Create(($presentationStatements.Extent.Text -join "`n"))
     $StartAgentButton = $productionControls['StartAgentButton']
     $HealthDetail = $productionControls['HealthDetail']
@@ -139,6 +139,24 @@ try {
         & $Presentation
     } $presentationScript $StartAgentButton $HealthDetail $HealthMessageValue
     Assert-True ($HealthBanner.Text -eq 'Agent Status: Healthy' -and $HealthDetail.Text -match 'Last completed check: Healthy.*Querying lockouts' -and $StartAgentButton.Visibility -eq 'Collapsed') 'A routine running check retains the last result, shows progress, and does not offer a premature restart'
+    & (Get-Module ADLockoutMonitor.Console) {
+        param($Presentation, $StartAgentButton, $HealthDetail, $HealthMessageValue)
+        function Set-Visibility { param($Control, [bool]$Visible) $Control.Visibility = if ($Visible) { 'Visible' } else { 'Collapsed' } }
+        function Get-ScheduledTask { return [pscustomobject]@{ State='Ready' } }
+        $health = [pscustomobject]@{ Status='Healthy'; Message='PDC monitoring completed successfully.'; LastHeartbeatUtc=[datetime]::UtcNow.ToString('o'); ProcessId=$PID }
+        $healthDisplay = [pscustomobject]@{ Status='Healthy'; IsStale=$false; Message='PDC monitoring completed successfully.' }
+        & $Presentation
+    } $presentationScript $StartAgentButton $HealthDetail $HealthMessageValue
+    Assert-True ($HealthBanner.Text -eq 'Agent Status: Healthy' -and $StartAgentButton.Visibility -eq 'Collapsed') 'An Agent running outside the scheduled task (dashboard or network-only start) with a healthy heartbeat must not be shown as Stopped'
+    & (Get-Module ADLockoutMonitor.Console) {
+        param($Presentation, $StartAgentButton, $HealthDetail, $HealthMessageValue)
+        function Set-Visibility { param($Control, [bool]$Visible) $Control.Visibility = if ($Visible) { 'Visible' } else { 'Collapsed' } }
+        function Get-ScheduledTask { return [pscustomobject]@{ State='Ready' } }
+        $health = [pscustomobject]@{ Status='Healthy'; Message='x'; LastHeartbeatUtc=[datetime]::UtcNow.ToString('o'); ProcessId=2147000000 }
+        $healthDisplay = [pscustomobject]@{ Status='Healthy'; IsStale=$false; Message='PDC monitoring completed successfully.' }
+        & $Presentation
+    } $presentationScript $StartAgentButton $HealthDetail $HealthMessageValue
+    Assert-True ($HealthBanner.Text -eq 'Agent Status: Stopped' -and $StartAgentButton.Visibility -eq 'Visible') 'A healthy heartbeat whose process no longer exists and a ready task is still shown as Stopped'
     $productionWindow.Close()
     Assert-True ($consoleSource -notmatch 'Write-Error') 'Console UI error boundary does not emit technical exceptions to the user-visible PowerShell error stream'
     Assert-True ($consoleSource -match 'LastKnownPdc') 'Console uses the retained PDC when current discovery is unavailable'

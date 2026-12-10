@@ -18,6 +18,14 @@ function Read-TestAst {
 function Get-TestFunction {
     param($Ast,[string]$Name)
     $matches=@($Ast.EndBlock.Statements|Where-Object {$_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq $Name})
+    if($matches.Count -eq 0){
+        # Shared helpers moved to Core\SupportTools.Common.ps1 (dot-sourced by the tools).
+        $sharedPath=Join-Path (Split-Path -Parent $PSScriptRoot) 'Core\SupportTools.Common.ps1'
+        if(Test-Path -LiteralPath $sharedPath){
+            $sharedAst=[Management.Automation.Language.Parser]::ParseFile($sharedPath,[ref]$null,[ref]$null)
+            $matches=@($sharedAst.EndBlock.Statements|Where-Object {$_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq $Name})
+        }
+    }
     if($matches.Count -ne 1){throw "Missing/ambiguous function: $Name"};$matches[0].Extent.Text
 }
 function Get-TestStatement {

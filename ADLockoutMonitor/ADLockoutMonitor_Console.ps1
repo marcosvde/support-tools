@@ -587,7 +587,10 @@ function Refresh-ADLockoutConsole {
     if ($monitoringErrors.Count -gt 0) { $healthDisplay = [pscustomobject]@{ Status='Critical'; Message=('Monitoring state is unreadable; absence of displayed lockouts is not evidence of no lockouts. ' + ($monitoringErrors -join ' ')); IsStale=$true } }
     elseif ($notificationErrors.Count -gt 0) { $healthDisplay = [pscustomobject]@{ Status='Degraded'; Message=('Notification state is unreadable; monitoring state may still be current. ' + ($notificationErrors -join ' ')); IsStale=$healthDisplay.IsStale } }
     $agentTaskStatus = Get-ADLockoutCachedTaskStatus -AgentIsStale $healthDisplay.IsStale
-    if ($agentTaskStatus.State -eq 'Ready' -and $healthDisplay.Status -in @('Healthy', 'Checking', 'Starting', 'Stale', 'Not started')) {
+    # The Agent can also run without the scheduled task (started by the dashboard, or with network-only credentials on a computer
+    # outside the domain). A healthy heartbeat written by a live Agent process means monitoring is running, whatever the task says.
+    $agentRunsOutsideTask = & { try { Test-ADLockoutAgentRunsOutsideTask -Health $health -Status $healthDisplay.Status } catch { $false } }
+    if ($agentTaskStatus.State -eq 'Ready' -and -not $agentRunsOutsideTask -and $healthDisplay.Status -in @('Healthy', 'Checking', 'Starting', 'Stale', 'Not started')) {
         $healthDisplay = [pscustomobject]@{ Status='Stopped'; Message='The Agent scheduled task is not running. The lockout list is from the last completed update.'; IsStale=$true }
     }
     $HealthBanner.Text = 'Agent Status: ' + $healthDisplay.Status
@@ -597,7 +600,7 @@ function Refresh-ADLockoutConsole {
     $StartAgentButton.ToolTip = if ($agentTaskStatus.Message) { $agentTaskStatus.Message } else { $StartAgentButton.Content }
     $StartAgentButton.Background = [Windows.Media.BrushConverter]::new().ConvertFromString('#0067C0')
     $StartAgentButton.Foreground = [Windows.Media.Brushes]::White
-    Set-Visibility -Control $StartAgentButton -Visible $agentTaskStatus.ShowAction
+    Set-Visibility -Control $StartAgentButton -Visible ($agentTaskStatus.ShowAction -and -not $agentRunsOutsideTask)
     $PdcBanner.Text = if ($healthPdc) { 'PDC: ' + $healthPdc + "`nLast heartbeat: " + $health.LastHeartbeatUtc } else { 'PDC: not known yet' }
     $HealthBorder.Background = switch ($healthDisplay.Status) { 'Healthy' { [Windows.Media.Brushes]::ForestGreen }; 'Degraded' { [Windows.Media.Brushes]::DarkOrange }; 'Critical' { [Windows.Media.Brushes]::DarkRed }; 'Not started' { [Windows.Media.Brushes]::SlateGray }; default { [Windows.Media.Brushes]::SteelBlue } }
     $HealthStatusValue.Text = 'Agent Status: ' + $healthDisplay.Status

@@ -18,11 +18,7 @@ function Write-ADToolsError {
     return $message
 }
 
-function Test-RunningAsAdministrator {
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
+. (Join-Path $supportToolsRoot 'Core\SupportTools.Common.ps1')
 
 function Start-ElevatedSelf {
     $scriptPath = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }

@@ -383,12 +383,7 @@ function Copy-PasswordToClipboard {
     $CopyButton.IsEnabled = $true
 }
 
-function New-EntraLapsPortalUrl {
-    param([string]$ObjectId)
-
-    if ([string]::IsNullOrWhiteSpace($ObjectId)) { return $null }
-    return "https://entra.microsoft.com/#view/Microsoft_AAD_Devices/DeviceDetailsMenuBlade/~/LocalAdminPassword/objectId/$ObjectId"
-}
+. (Join-Path $supportToolsRoot 'Core\SupportTools.Common.ps1')
 
 function Get-SelectedPortalBrowser {
     if (-not $PortalBrowserDropdown -or -not $PortalBrowserDropdown.SelectedItem) {
@@ -572,11 +567,6 @@ function Search-ActiveDirectoryLaps {
         Found = $true
         Color = if ($password) { "Green" } else { "Orange" }
     }
-}
-
-function Import-RequiredGraphModules {
-    # Direct Graph REST reads need only the authentication module (fast to load).
-    Import-SupportToolsGraphModules -AuthenticationOnly
 }
 
 function Connect-GraphSession {
