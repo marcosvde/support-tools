@@ -916,6 +916,7 @@ $StartAgentButton.Add_Click({
     }
     catch {
         Report-ADLockoutConsoleUiError -Operation 'Starting the monitoring Agent task' -ErrorRecord $_ -StatusControl $HealthDetail
+        Write-ADLockoutSupportLog -Level Error -Message ('Starting the monitoring Agent failed: ' + $_.Exception.ToString())
         [void][Windows.MessageBox]::Show($window, $_.Exception.Message, 'Monitoring Task Failed', [Windows.MessageBoxButton]::OK, [Windows.MessageBoxImage]::Warning)
     }
 }.GetNewClosure())

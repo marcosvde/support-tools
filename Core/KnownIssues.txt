@@ -18,7 +18,7 @@
                           },
                           {
                               "Id":  "ad-module-missing",
-                              "Pattern":  "ActiveDirectory module|Import-ADLockoutActiveDirectoryModule|Get-ADUser\u0027 is not recognized|term \u0027Get-AD",
+                              "Pattern":  "ActiveDirectory module|Import-ADLockoutActiveDirectoryModule|Get-ADUser\u0027 is not recognized|term \u0027Get-AD(User|Computer|Object|Group|Domain|Account)\b",
                               "Title":  "ActiveDirectory PowerShell module (RSAT) not available",
                               "Cause":  "The computer does not have the Remote Server Administration Tools for Active Directory.",
                               "Fix":  "Install the optional feature \u0027RSAT: Active Directory Domain Services and Lightweight Directory Services Tools\u0027 (Settings \u003e Optional features, or Add-WindowsCapability as administrator)."

@@ -1147,6 +1147,7 @@ $window.Add_ContentRendered({ $SearchBox.Focus() | Out-Null })
 # result and writes the same unlock audit log as the Console.
 # ---------------------------------------------------------------------
 $script:DashboardUnlockState = @{ Operation = $null }
+$script:AgentEnsureState = @{ Operation = $null }
 $script:UnlockedSams = @{}
 $script:LockoutSignature = $null
 $script:LockoutFirstRead = $true
@@ -1188,6 +1189,24 @@ function Invoke-DashboardUnlockRead {
         return [pscustomobject]@{ Sam = $Request.Sam; Success = $verified; Error = $failure }
     }
     finally { Disconnect-SupportToolsAdEnvironment $context }
+}
+
+function Invoke-DashboardAgentEnsureRead {
+    param($Request, $Progress)
+    $ErrorActionPreference = 'Stop'
+    Import-Module -Name $Request.ConsoleModulePath -Force -ErrorAction Stop
+    Start-ADLockoutMonitorAgentIfNeeded -RuntimeRoot $Request.RuntimeRoot
+}
+
+function Start-DashboardAgentEnsure {
+    # Silent: the monitor Agent must run on every computer that opens the dashboard. Result goes to the log only.
+    $request = @{ RuntimeRoot = $script:LockoutRuntimeRoot; ConsoleModulePath = (Join-Path $Global:ToolRoot 'ADLockoutMonitor\Modules\ADLockoutMonitor.Console.psm1') }
+    try {
+        $null = Start-SupportToolsBackgroundRead -Dispatcher $window.Dispatcher -State $script:AgentEnsureState `
+            -Worker ${function:Invoke-DashboardAgentEnsureRead} -Arguments @($request) `
+            -OnSuccess { param($Result, $Context) } `
+            -OnError { param($Failure, $Context) try { Write-SupportToolsLog -Level Warning -Message ('Monitor Agent could not be started automatically: ' + $Failure.Exception.Message) } catch { } }
+    } catch { }
 }
 
 function Invoke-DashboardDirectUnlockRead {
@@ -1640,7 +1659,7 @@ $script:VersionBarDone = $false
 $window.Add_ContentRendered({
     if ($script:VersionBarDone) { return }
     $script:VersionBarDone = $true
-    $null = $window.Dispatcher.BeginInvoke([Action]{ Initialize-DashboardVersionBar; Initialize-DashboardWin32 }, [System.Windows.Threading.DispatcherPriority]::Background)
+    $null = $window.Dispatcher.BeginInvoke([Action]{ Initialize-DashboardVersionBar; Initialize-DashboardWin32; Start-DashboardAgentEnsure }, [System.Windows.Threading.DispatcherPriority]::Background)
 })
 # Environment sign-in is requested before the dashboard opens. Cancelling keeps the
 # dashboard usable; AD tools then ask for it when they are opened.

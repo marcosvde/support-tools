@@ -21,6 +21,25 @@ try {
     $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2; StartTime = (Get-Date).AddDays(-2) } -MaxEvents 40 -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'NET Runtime|Application Error|PowerShell' } | Select-Object -First 15)
     $info.Add("Recent application errors (2 days): $($events.Count)")
     foreach ($e in $events) { $info.Add(('  {0} {1}: {2}' -f $e.TimeCreated.ToString('s'), $e.ProviderName, (($e.Message -split "`r?`n" | Select-Object -First 3) -join ' | '))) }
+    # AD Lockout Monitor Agent: is the task registered, did it ever run, is the Agent process alive.
+    try {
+        $agentTask = Get-ScheduledTask -TaskPath '\EssilorLuxotticaTools\' -TaskName 'ADLockoutMonitor-Agent' -ErrorAction Stop
+        $taskInfo = Get-ScheduledTaskInfo -InputObject $agentTask -ErrorAction SilentlyContinue
+        $info.Add("Agent task: registered, state $($agentTask.State), user $($agentTask.Principal.UserId), last run $($taskInfo.LastRunTime), last result $($taskInfo.LastTaskResult)")
+        $info.Add("Agent task action: $($agentTask.Actions[0].Execute) $($agentTask.Actions[0].Arguments)")
+    } catch { $info.Add("Agent task: NOT REGISTERED or not readable ($($_.Exception.Message))") }
+    try {
+        $agentProcesses = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Stop | Where-Object { $_.CommandLine -match 'ADLockoutMonitor_Agent' })
+        $info.Add("Agent processes running: $($agentProcesses.Count)")
+        foreach ($agentProcess in $agentProcesses) { $info.Add("  PID $($agentProcess.ProcessId): $($agentProcess.CommandLine)") }
+    } catch { $info.Add("Agent processes: not readable ($($_.Exception.Message))") }
+    $agentScript = Join-Path $root 'ADLockoutMonitor\ADLockoutMonitor_Agent.ps1'
+    $info.Add("Agent script present: $(Test-Path -LiteralPath $agentScript)")
+    $monitorRuntime = Join-Path $data 'ADLockoutMonitor'
+    if (Test-Path -LiteralPath $monitorRuntime) {
+        $info.Add('Monitor runtime files:')
+        foreach ($runtimeFile in Get-ChildItem -LiteralPath $monitorRuntime -File -ErrorAction SilentlyContinue) { $info.Add(('  {0}  {1} bytes  {2}' -f $runtimeFile.Name, $runtimeFile.Length, $runtimeFile.LastWriteTime.ToString('s'))) }
+    } else { $info.Add('Monitor runtime folder does not exist yet (the Agent never started on this computer).') }
     [IO.File]::WriteAllLines((Join-Path $stage 'environment.txt'), $info)
     foreach ($folder in 'Logs', 'logs') {
         $from = Join-Path $data $folder

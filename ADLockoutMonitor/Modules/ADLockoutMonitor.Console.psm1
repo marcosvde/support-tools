@@ -210,10 +210,23 @@ function Start-ADLockoutMonitorAgentTask {
         $missing = ($_.Exception.HResult -eq -2147024894 -or $_.Exception.Message -match '(?i)cannot find the (file|path)|No MSFT_ScheduledTask|not found|0x80070002')
         if (-not $missing) { throw }
         $registered = $false
-        try { Register-ADLockoutMonitorAgentTask -TaskName $TaskName -TaskPath $TaskPath; $registered = $true } catch { }
-        if ($registered) { Start-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction Stop }
+        try { Register-ADLockoutMonitorAgentTask -TaskName $TaskName -TaskPath $TaskPath; $registered = $true; Write-ADLockoutSupportLog -Level Info -Message "Agent task registered for the current user: $TaskPath$TaskName" }
+        catch { Write-ADLockoutSupportLog -Level Warning -Message "Agent task registration failed, starting the Agent directly: $($_.Exception.Message)" }
+        if ($registered) { Start-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction Stop; Write-ADLockoutSupportLog -Level Info -Message 'Agent task started.' }
         else { Start-ADLockoutMonitorAgentProcess }
     }
+}
+
+function Write-ADLockoutSupportLog {
+    # Appends to the shared Support Tools log so Coletar-Logs picks it up. Never throws.
+    [CmdletBinding()]
+    param([ValidateSet('Info', 'Warning', 'Error')][string]$Level = 'Info', [Parameter(Mandatory)][string]$Message)
+    try {
+        $directory = Join-Path $env:LOCALAPPDATA 'EssilorLuxotticaSupportTools\Logs'
+        if (-not (Test-Path -LiteralPath $directory)) { [void](New-Item -ItemType Directory -Path $directory -Force) }
+        $line = '{0} [{1}] AD Lockout Monitor: {2}' -f (Get-Date -Format o), $Level.ToUpperInvariant(), ($Message -replace '\s+', ' ')
+        [System.IO.File]::AppendAllText((Join-Path $directory 'SupportTools.log'), $line + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
+    } catch { }
 }
 
 function Register-ADLockoutMonitorAgentTask {
@@ -238,7 +251,50 @@ function Start-ADLockoutMonitorAgentProcess {
     $agentPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'ADLockoutMonitor_Agent.ps1'
     if (-not (Test-Path -LiteralPath $agentPath -PathType Leaf)) { throw "Agent script not found: $agentPath" }
     $powershellPath = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    [void](Start-Process -FilePath $powershellPath -ArgumentList ('-NoProfile -WindowStyle Hidden -File "{0}" -AgentExecutionContext Manual' -f $agentPath) -WindowStyle Hidden -PassThru)
+    $errorFile = Join-Path $env:LOCALAPPDATA 'EssilorLuxotticaSupportTools\Logs\agent-start.err.txt'
+    if (-not (Test-Path -LiteralPath (Split-Path -Parent $errorFile))) { [void](New-Item -ItemType Directory -Path (Split-Path -Parent $errorFile) -Force) }
+    $process = Start-Process -FilePath $powershellPath -ArgumentList ('-NoProfile -WindowStyle Hidden -File "{0}" -AgentExecutionContext Manual' -f $agentPath) -WindowStyle Hidden -RedirectStandardError $errorFile -PassThru
+    $null = $process.Handle   # cache the handle, otherwise ExitCode can read empty for a redirected process
+    Start-Sleep -Seconds 4
+    $process.WaitForExit(0) | Out-Null
+    $startError = if (Test-Path -LiteralPath $errorFile) { [string](Get-Content -LiteralPath $errorFile -Raw -ErrorAction SilentlyContinue) } else { '' }
+    if ($process.HasExited -and ($process.ExitCode -eq 2 -or $startError -match 'already running')) {
+        # Exit code 2 = another Agent of this user already owns the per-user mutex: monitoring is running.
+        Write-ADLockoutSupportLog -Level Info -Message 'The Agent is already running for this user.'
+        return
+    }
+    if ($process.HasExited) {
+        $detail = if (Test-Path -LiteralPath $errorFile) { [string](Get-Content -LiteralPath $errorFile -Raw -ErrorAction SilentlyContinue) } else { '' }
+        Write-ADLockoutSupportLog -Level Error -Message "The Agent exited right after starting (exit code $($process.ExitCode)): $detail"
+        throw "The Agent stopped right after starting (exit code $($process.ExitCode)). $detail Run Coletar-Logs.cmd and send the ZIP to support."
+    }
+    Write-ADLockoutSupportLog -Level Info -Message "Agent started directly (process $($process.Id)); no scheduled task could be registered."
+}
+
+function Start-ADLockoutMonitorAgentIfNeeded {
+    # Used by the dashboard on every start so the Agent runs on any computer without anyone pressing a button.
+    # A fresh heartbeat means nothing to do. Otherwise the existing scheduled task is started when there is one;
+    # when there is none (or it cannot be started) the read-only Agent is started hidden for this session. The
+    # per-user mutex makes a second start harmless. Registering a logon task stays an explicit action in the Console.
+    [CmdletBinding()]
+    param([string]$RuntimeRoot = (Join-Path $env:LOCALAPPDATA 'EssilorLuxotticaSupportTools\ADLockoutMonitor'), [int]$FreshSeconds = 180)
+    try {
+        $healthPath = Join-Path $RuntimeRoot 'agent-health.json'
+        if (Test-Path -LiteralPath $healthPath) {
+            $health = Get-Content -LiteralPath $healthPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($health.PSObject.Properties['LastHeartbeatUtc'] -and $health.LastHeartbeatUtc) {
+                $age = ([datetime]::UtcNow - ([datetime]$health.LastHeartbeatUtc).ToUniversalTime()).TotalSeconds
+                if ($age -lt $FreshSeconds) { return 'Running' }
+            }
+        }
+    } catch { }
+    try {
+        Start-ScheduledTask -TaskName 'ADLockoutMonitor-Agent' -TaskPath '\EssilorLuxotticaTools\' -ErrorAction Stop
+        Write-ADLockoutSupportLog -Level Info -Message 'Dashboard started the existing Agent scheduled task.'
+        return 'StartedTask'
+    } catch { Write-ADLockoutSupportLog -Level Info -Message "Agent task not started by the dashboard ($($_.Exception.Message)); starting the Agent directly." }
+    Start-ADLockoutMonitorAgentProcess
+    return 'StartedDirect'
 }
 
 function Start-ADLockoutMonitorAgentTaskWithUac {
@@ -483,4 +539,4 @@ function Get-ADLockoutConsoleHealthDisplay {
     return [pscustomobject]@{ Status=$Health.Status; IsStale=$false; Message=$Health.Message }
 }
 
-Export-ModuleMember -Function New-ADLockoutLockPopup, Enable-ADLockoutBackgroundTaskStatus, Request-ADLockoutTaskStatusRefresh, Get-ADLockoutCachedTaskStatus, Write-ADLockoutUnlockAuditEntry, Format-ADLockoutOperatorTimestamp, Format-ADLockoutOperatorDuration, Get-ADLockoutAgentTaskStatus, Start-ADLockoutMonitorAgentTask, Start-ADLockoutMonitorAgentTaskWithUac, Get-ADLockoutEnabledRuleIdSet, Test-ADLockoutItemInEnabledRuleScope, Get-ADLockoutOccurrenceSummaryIndex, Get-ADLockoutUniqueActiveItems, Get-ADLockoutOperatorRow, Get-ADLockoutConsoleDocument, Initialize-ADLockoutConsoleConfiguration, Save-ADLockoutConsoleConfiguration, Get-ADLockoutConsoleRuleById, Remove-ADLockoutConsoleRuleConfiguration, Get-ADLockoutConsoleHealthDisplay
+Export-ModuleMember -Function Start-ADLockoutMonitorAgentIfNeeded, Write-ADLockoutSupportLog, New-ADLockoutLockPopup, Enable-ADLockoutBackgroundTaskStatus, Request-ADLockoutTaskStatusRefresh, Get-ADLockoutCachedTaskStatus, Write-ADLockoutUnlockAuditEntry, Format-ADLockoutOperatorTimestamp, Format-ADLockoutOperatorDuration, Get-ADLockoutAgentTaskStatus, Start-ADLockoutMonitorAgentTask, Start-ADLockoutMonitorAgentTaskWithUac, Get-ADLockoutEnabledRuleIdSet, Test-ADLockoutItemInEnabledRuleScope, Get-ADLockoutOccurrenceSummaryIndex, Get-ADLockoutUniqueActiveItems, Get-ADLockoutOperatorRow, Get-ADLockoutConsoleDocument, Initialize-ADLockoutConsoleConfiguration, Save-ADLockoutConsoleConfiguration, Get-ADLockoutConsoleRuleById, Remove-ADLockoutConsoleRuleConfiguration, Get-ADLockoutConsoleHealthDisplay
