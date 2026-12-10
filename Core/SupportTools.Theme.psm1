@@ -11,6 +11,8 @@
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 
+$script:ColorCache = @{}
+
 # One P/Invoke declaration, emitted in memory (System.Reflection.Emit): no C# compiler run, no temporary DLL on disk.
 if (-not ('SupportToolsDwmNative' -as [type])) {
     $dynamicAssembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'SupportToolsDwmNativeAssembly'), [Reflection.Emit.AssemblyBuilderAccess]::Run)
@@ -68,6 +70,16 @@ function Convert-SupportToolsColor {
     # Returns the dark-theme equivalent of a color for its role, or the same color when it already suits a dark UI.
     param([Parameter(Mandatory)][Windows.Media.Color]$Color, [Parameter(Mandatory)][ValidateSet('Background', 'Foreground', 'Border')][string]$Role)
     if ($Color.A -lt 20) { return $Color }
+    # The same few colors repeat across hundreds of elements: convert each color/role pair once.
+    $cacheKey = '{0}|{1}' -f $Color.ToString(), $Role
+    if ($script:ColorCache.ContainsKey($cacheKey)) { return $script:ColorCache[$cacheKey] }
+    $mappedColor = Convert-SupportToolsColorUncached -Color $Color -Role $Role
+    $script:ColorCache[$cacheKey] = $mappedColor
+    return $mappedColor
+}
+
+function Convert-SupportToolsColorUncached {
+    param([Windows.Media.Color]$Color, [string]$Role)
     $hsl = ConvertTo-SupportToolsHsl $Color
     $h = $hsl[0]; $s = $hsl[1]; $l = $hsl[2]
     $neutral = $s -lt 0.2

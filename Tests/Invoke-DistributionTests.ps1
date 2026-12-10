@@ -42,6 +42,17 @@ try {
  Assert-Test ((Get-Content (Join-Path $install 'Start-dashboard.ps1') -Raw) -eq 'old') 'Lease refusal must preserve installed files.'
  Assert-Throws {Invoke-SupportToolsApplicationUpdate $install $source 'stale'} 'A changed feed must require a new check.'
  Assert-Throws {Invoke-SupportToolsApplicationUpdate $install (Join-Path $fixture 'offline') 'two'} 'Unavailable source must fail without mutation.'
+ # The monitor Agent of THIS installation must not block an update; other processes must never be stopped.
+ $stoppedIds=New-Object System.Collections.ArrayList
+ $agentRows=@(
+  [pscustomobject]@{ProcessId=111;CommandLine=('"powershell.exe" -NoProfile -WindowStyle Hidden -File "'+$install+'\ADLockoutMonitor\ADLockoutMonitor_Agent.ps1"')},
+  [pscustomobject]@{ProcessId=222;CommandLine=('"powershell.exe" -NoProfile -STA -File "'+$install+'\LAPSLookup\LAPSLookup_GUI.ps1"')},
+  [pscustomobject]@{ProcessId=333;CommandLine='"powershell.exe" -NoProfile -WindowStyle Hidden -File "C:\Other\Install\ADLockoutMonitor\ADLockoutMonitor_Agent.ps1"'},
+  [pscustomobject]@{ProcessId=444;CommandLine=$null})
+ & $module {param($rows,$sink) $script:FixtureProcesses=$rows; $script:FixtureStopped=$sink; function script:Get-CimInstance {param($ClassName,$Filter,$ErrorAction) $script:FixtureProcesses}; function script:Stop-Process {param($Id,[switch]$Force,$ErrorAction) [void]$script:FixtureStopped.Add($Id)}; function script:Wait-Process {param($Id,$Timeout,$ErrorAction)}} $agentRows $stoppedIds
+ $agentCount=& $module {param($root) Stop-SupportToolsInstalledAgent $root} $install
+ & $module {Remove-Item Function:\Stop-Process,Function:\Wait-Process -ErrorAction SilentlyContinue; function script:Get-CimInstance {param($ClassName,$Filter,$ErrorAction)}}
+ Assert-Test ($agentCount -eq 1 -and @($stoppedIds).Count -eq 1 -and $stoppedIds[0] -eq 111) 'Only the monitor Agent of this installation is stopped before an update.'
  $result=Invoke-SupportToolsApplicationUpdate $install $source 'two'
  Assert-Test ($result -like 'Updated to 1.0.1*') 'Full update must report its verified target.'
  Assert-SupportToolsFiles $install $two.Manifest.Files

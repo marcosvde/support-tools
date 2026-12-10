@@ -32,14 +32,12 @@ function Write-ADLockoutUnlockAuditEntry {
 }
 
 function Format-ADLockoutOperatorTimestamp {
-    [CmdletBinding()]
     param($Value)
     if ([string]::IsNullOrWhiteSpace($Value)) { return '' }
     try { return (([datetime]$Value).ToUniversalTime().ToString('yyyy-MM-dd HH:mm') + ' UTC') } catch { return $Value }
 }
 
 function Format-ADLockoutOperatorDuration {
-    [CmdletBinding()]
     param($Value, [datetime]$NowUtc = [datetime]::UtcNow)
     if ([string]::IsNullOrWhiteSpace($Value)) { return '' }
     try { $elapsed = $NowUtc.ToUniversalTime() - ([datetime]$Value).ToUniversalTime() } catch { return '' }
@@ -419,9 +417,10 @@ function Test-ADLockoutItemInEnabledRuleScope {
 }
 
 function Get-ADLockoutOperatorRowFieldValue {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)][string]$PropertyName, $Default = $null)
-    if ($Item.PSObject.Properties[$PropertyName] -and $null -ne $Item.$PropertyName) { return $Item.$PropertyName }
+    # Deliberately a simple function (no CmdletBinding): it runs several times per grid row, and advanced-function overhead dominated Console startup.
+    param($Item, [string]$PropertyName, $Default = $null)
+    $property = $Item.PSObject.Properties[$PropertyName]
+    if ($property -and $null -ne $property.Value) { return $property.Value }
     return $Default
 }
 
@@ -497,7 +496,7 @@ function Get-ADLockoutOperatorRow {
     $normalizedObjectGuid = if ($objectGuid) { $objectGuid.ToString().ToLowerInvariant() } else { $null }
     $summary = if ($normalizedObjectGuid -and $SummaryIndex.ContainsKey($normalizedObjectGuid)) { $SummaryIndex[$normalizedObjectGuid] } else { [pscustomobject]@{ TotalOccurrences = 0; OccurrencesToday = 0 } }
     $matchedRuleIds = @(Get-ADLockoutOperatorRowFieldValue -Item $Item -PropertyName 'MatchedRuleIds' -Default @())
-    $ruleNames = @($MonitoringRules | Where-Object { $matchedRuleIds -contains $_.RuleId } | ForEach-Object { $_.Name })
+    $ruleNames = @(foreach ($monitoringRule in @($MonitoringRules)) { if ($matchedRuleIds -contains $monitoringRule.RuleId) { $monitoringRule.Name } })
     $detectedSource = Get-ADLockoutOperatorRowFieldValue -Item $Item -PropertyName 'LastObservedUtc' -Default (Get-ADLockoutOperatorRowFieldValue -Item $Item -PropertyName 'ObservedUtc' -Default $null)
     $lockoutUtcValue = Get-ADLockoutOperatorRowFieldValue -Item $Item -PropertyName 'LockoutUtc' -Default $null
     return [pscustomobject]@{

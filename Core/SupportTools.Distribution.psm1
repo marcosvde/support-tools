@@ -24,7 +24,17 @@ function Resolve-SupportToolsContainedPath {
     return $target
 }
 
-function Get-SupportToolsSha256 { param([string]$Path) (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash }
+function Get-SupportToolsSha256 {
+    # Same upper-case SHA-256 as Get-FileHash, computed directly with .NET: the version bar of every tool verifies dozens of files at startup.
+    param([string]$Path)
+    $stream = [IO.File]::Open([IO.Path]::GetFullPath($Path), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+    try {
+        $sha256 = [Security.Cryptography.SHA256]::Create()
+        try { return ([BitConverter]::ToString($sha256.ComputeHash($stream))).Replace('-', '') }
+        finally { $sha256.Dispose() }
+    }
+    finally { $stream.Dispose() }
+}
 
 function Read-SupportToolsJson {
     param([string]$Path, [long]$MaxBytes = 10MB)
@@ -242,6 +252,23 @@ function Get-SupportToolsLatestRelease {
     [pscustomobject]@{ Descriptor = $latest; Manifest = $manifest; ManifestPath = $path }
 }
 
+function Stop-SupportToolsInstalledAgent {
+    # The AD Lockout Monitor Agent is a background component of this installation and has no window to close. It is stopped
+    # before an update (it would otherwise block it for good) and the dashboard starts it again when it reopens. Only an Agent
+    # whose command line points into THIS installation is stopped; tool windows and other installations are never touched.
+    param([string]$Root)
+    $stopped = 0
+    foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe'" -ErrorAction Stop)) {
+        $line = [string]$process.CommandLine
+        if ($process.ProcessId -ne $PID -and $line -and $line.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $line -match 'ADLockoutMonitor_Agent\.ps1') {
+            Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop
+            Wait-Process -Id $process.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
+            $stopped++
+        }
+    }
+    return $stopped
+}
+
 function Invoke-SupportToolsApplicationUpdate {
     param([string]$Root, [string]$Source, [string]$ExpectedBuild)
     $lease = $null; $work = $null; $journal = @(); $mutating = $false
@@ -263,6 +290,7 @@ function Invoke-SupportToolsApplicationUpdate {
             if ([version]$release.Manifest.Version -le [version]$old.Version) { throw 'Release versions must increase. Downgrades and reused versions are not allowed.' }
             Assert-SupportToolsFiles $Root $old.Files
         }
+        $null = Stop-SupportToolsInstalledAgent $Root
         # Old unversioned windows do not hold leases. Inspect local PowerShell processes as well.
         foreach ($process in Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe'" -ErrorAction Stop) {
             if ($process.ProcessId -ne $PID -and $process.CommandLine -and $process.CommandLine.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw 'Another PowerShell process is using this installation. Close it before updating.' }

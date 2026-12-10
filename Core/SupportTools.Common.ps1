@@ -93,7 +93,10 @@ function Import-RequiredADModule {
     if (-not (Get-Module -ListAvailable -Name ActiveDirectory)) {
         throw "ActiveDirectory PowerShell module is not installed on this computer."
     }
-    Import-Module ActiveDirectory -ErrorAction Stop
+    # Skip the AD: drive: the module would otherwise contact a domain controller while loading, and no tool uses that drive.
+    $previousLoadDefaultDrive = $env:ADPS_LoadDefaultDrive
+    try { $env:ADPS_LoadDefaultDrive = '0'; Import-Module ActiveDirectory -ErrorAction Stop }
+    finally { $env:ADPS_LoadDefaultDrive = $previousLoadDefaultDrive }
 }
 
 function Add-SessionRun {

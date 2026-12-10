@@ -87,3 +87,13 @@ $z = Join-Path $env:TEMP 'SupportTools-latest.zip'; $d = Join-Path $env:TEMP 'Su
 ```r
 
 From 1.2.7 on, new files in a release are accepted by every installation, so UPDATE works normally.
+
+## Update blocked by "Another PowerShell process is using this installation"
+
+The AD Lockout Monitor Agent runs hidden in the background from the install folder. Installations up to 1.2.20 treated it like an open tool and refused to update while it ran. From 1.2.21 the updater stops the Agent of that installation before updating (other tools and other installations are never touched) and the dashboard starts it again when it reopens.
+
+On an installation up to 1.2.20, run the command above ("Installations older than 1.2.6"): the installer closes the Agent and the open tools, updates and keeps the settings. Or stop only the Agent of the installation, then update normally:
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'EssilorLuxotticaSupportTools.*ADLockoutMonitor_Agent\.ps1' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```

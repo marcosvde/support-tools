@@ -84,6 +84,9 @@ function Start-UpdateOperation($Kind) {
         } -OnError {
             param($Failure,$Context)
             $message=$Failure.Exception.Message
+            # The background runner wraps the real reason in 'Exception calling "Complete"...': show the real reason.
+            if($message -match '^Exception calling' -and $Failure.Exception.InnerException){ $inner=$Failure.Exception.InnerException; while($inner.InnerException){$inner=$inner.InnerException}; $message=$inner.Message }
+            if($message -match 'Another PowerShell process is using this installation'){$message+=' If it is the monitor Agent or a hidden tool, run Instalar.cmd from the downloaded SupportTools zip: it closes them, updates and keeps your settings.'}
             if($message -match 'unmanaged data'){$message+=' This installation is too old to update itself to this release. Download the latest SupportTools zip from the GitHub release page and run Instalar.cmd once; it keeps your settings, and updates work normally afterwards.'}
             try{ Write-SupportToolsLog -Level Error -Message ('Updater failed: '+$Failure.Exception.Message) }catch{}
             $status.Text=$message;$script:AvailableRelease=$null

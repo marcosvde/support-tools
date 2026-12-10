@@ -387,7 +387,10 @@ function Ensure-ActiveDirectoryModule {
     try {
         Set-AppStatus "Loading Active Directory module..."
         [System.Windows.Forms.Application]::DoEvents()
-        Import-Module ActiveDirectory -ErrorAction Stop
+        # Skip the AD: drive (it contacts a domain controller while loading and this tool never uses it).
+        $previousLoadDefaultDrive = $env:ADPS_LoadDefaultDrive
+        try { $env:ADPS_LoadDefaultDrive = '0'; Import-Module ActiveDirectory -ErrorAction Stop }
+        finally { $env:ADPS_LoadDefaultDrive = $previousLoadDefaultDrive }
         $global:ADModuleLoaded = $true
         Set-AppStatus "Ready."
         return $true

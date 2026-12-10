@@ -8,7 +8,10 @@ function Import-SupportToolsActiveDirectoryModule {
         throw "ActiveDirectory PowerShell module is not installed on this computer."
     }
 
-    Import-Module ActiveDirectory -ErrorAction Stop
+    # Skip the AD: drive (it contacts a domain controller while loading and no tool uses it).
+    $previousLoadDefaultDrive = $env:ADPS_LoadDefaultDrive
+    try { $env:ADPS_LoadDefaultDrive = '0'; Import-Module ActiveDirectory -ErrorAction Stop }
+    finally { $env:ADPS_LoadDefaultDrive = $previousLoadDefaultDrive }
 }
 
 function Get-SupportToolsCredentialTypeFromDistinguishedName {
