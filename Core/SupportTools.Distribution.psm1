@@ -256,11 +256,21 @@ function Stop-SupportToolsInstalledAgent {
     # The AD Lockout Monitor Agent is a background component of this installation and has no window to close. It is stopped
     # before an update (it would otherwise block it for good) and the dashboard starts it again when it reopens. Only an Agent
     # whose command line points into THIS installation is stopped; tool windows and other installations are never touched.
+    # The same goes for an idle warm standby process (Core\Standby-Host.ps1): it is waiting for a tool and has no window. Once it
+    # has taken a tool its pipe is gone, and it is then a running tool window that is never stopped here.
     param([string]$Root)
     $stopped = 0
+    $pipeNames = $null
     foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe'" -ErrorAction Stop)) {
         $line = [string]$process.CommandLine
-        if ($process.ProcessId -ne $PID -and $line -and $line.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $line -match 'ADLockoutMonitor_Agent\.ps1') {
+        if ($process.ProcessId -eq $PID -or -not $line -or $line.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+        $isAgent = $line -match 'ADLockoutMonitor_Agent\.ps1'
+        $isIdleStandby = $false
+        if ($line -match 'Standby-Host\.ps1' -and $line -match '-Pipe\s+"?(SupportTools\.Standby\.[0-9a-f]{32})') {
+            if ($null -eq $pipeNames) { $pipeNames = @([IO.Directory]::GetFiles('\\.\pipe\') | ForEach-Object { [IO.Path]::GetFileName($_) }) }
+            $isIdleStandby = $pipeNames -contains $Matches[1]
+        }
+        if ($isAgent -or $isIdleStandby) {
             Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop
             Wait-Process -Id $process.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
             $stopped++

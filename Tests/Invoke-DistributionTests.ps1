@@ -44,15 +44,22 @@ try {
  Assert-Throws {Invoke-SupportToolsApplicationUpdate $install (Join-Path $fixture 'offline') 'two'} 'Unavailable source must fail without mutation.'
  # The monitor Agent of THIS installation must not block an update; other processes must never be stopped.
  $stoppedIds=New-Object System.Collections.ArrayList
+ $idlePipeId=[guid]::NewGuid().ToString('N'); $busyPipeId=[guid]::NewGuid().ToString('N')
  $agentRows=@(
   [pscustomobject]@{ProcessId=111;CommandLine=('"powershell.exe" -NoProfile -WindowStyle Hidden -File "'+$install+'\ADLockoutMonitor\ADLockoutMonitor_Agent.ps1"')},
   [pscustomobject]@{ProcessId=222;CommandLine=('"powershell.exe" -NoProfile -STA -File "'+$install+'\LAPSLookup\LAPSLookup_GUI.ps1"')},
   [pscustomobject]@{ProcessId=333;CommandLine='"powershell.exe" -NoProfile -WindowStyle Hidden -File "C:\Other\Install\ADLockoutMonitor\ADLockoutMonitor_Agent.ps1"'},
-  [pscustomobject]@{ProcessId=444;CommandLine=$null})
+  [pscustomobject]@{ProcessId=444;CommandLine=$null},
+  [pscustomobject]@{ProcessId=555;CommandLine=('"powershell.exe" -NoProfile -STA -File "'+$install+'\Core\Standby-Host.ps1" -Pipe SupportTools.Standby.'+$idlePipeId+' -Root "'+$install+'" -ParentPid 1')},
+  [pscustomobject]@{ProcessId=666;CommandLine=('"powershell.exe" -NoProfile -STA -File "'+$install+'\Core\Standby-Host.ps1" -Pipe SupportTools.Standby.'+$busyPipeId+' -Root "'+$install+'" -ParentPid 1')})
+ # 555 is an idle standby (its pipe exists); 666 already took a tool (no pipe), so it is a running tool window.
+ $idlePipe=New-Object IO.Pipes.NamedPipeServerStream(('SupportTools.Standby.'+$idlePipeId),[IO.Pipes.PipeDirection]::InOut)
  & $module {param($rows,$sink) $script:FixtureProcesses=$rows; $script:FixtureStopped=$sink; function script:Get-CimInstance {param($ClassName,$Filter,$ErrorAction) $script:FixtureProcesses}; function script:Stop-Process {param($Id,[switch]$Force,$ErrorAction) [void]$script:FixtureStopped.Add($Id)}; function script:Wait-Process {param($Id,$Timeout,$ErrorAction)}} $agentRows $stoppedIds
  $agentCount=& $module {param($root) Stop-SupportToolsInstalledAgent $root} $install
  & $module {Remove-Item Function:\Stop-Process,Function:\Wait-Process -ErrorAction SilentlyContinue; function script:Get-CimInstance {param($ClassName,$Filter,$ErrorAction)}}
- Assert-Test ($agentCount -eq 1 -and @($stoppedIds).Count -eq 1 -and $stoppedIds[0] -eq 111) 'Only the monitor Agent of this installation is stopped before an update.'
+ $idlePipe.Dispose()
+ Assert-Test ($agentCount -eq 2 -and @($stoppedIds).Count -eq 2 -and $stoppedIds -contains 111 -and $stoppedIds -contains 555) 'Only the monitor Agent and an idle standby of this installation are stopped before an update.'
+ Assert-Test ($stoppedIds -notcontains 666 -and $stoppedIds -notcontains 222 -and $stoppedIds -notcontains 333) 'A standby already running a tool, tool windows and other installations are never stopped.'
  $result=Invoke-SupportToolsApplicationUpdate $install $source 'two'
  Assert-Test ($result -like 'Updated to 1.0.1*') 'Full update must report its verified target.'
  Assert-SupportToolsFiles $install $two.Manifest.Files

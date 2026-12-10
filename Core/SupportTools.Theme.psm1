@@ -454,4 +454,4 @@ function Enable-SupportToolsDarkTheme {
     [Windows.EventManager]::RegisterClassHandler([Windows.Window], [Windows.FrameworkElement]::LoadedEvent, $handler)
 }
 
-Export-ModuleMember -Function Convert-SupportToolsColor, Update-SupportToolsElementTheme, Get-SupportToolsDarkResources, Set-SupportToolsDarkTheme, Enable-SupportToolsDarkTheme
+Export-ModuleMember -Function Convert-SupportToolsColor, Update-SupportToolsElementTheme, Get-SupportToolsDarkResources, Set-SupportToolsDarkTheme, Enable-SupportToolsDarkTheme, Set-SupportToolsDarkTitleBar

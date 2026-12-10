@@ -42,6 +42,8 @@ Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Background.psm1') -
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.JumpServer.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Session.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Distribution.psm1') -ErrorAction Stop
+# Warm standby process: opening LAPS or the Monitor Console skips the cold start. Optional; every failure falls back to a normal start.
+try { Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Standby.psm1') -ErrorAction Stop } catch { }
 Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Prerequisites.psm1') -ErrorAction Stop
 # The dark theme must be active before the first window (the environment dialog) opens.
 try { Import-Module (Join-Path $Global:ToolRoot 'Core\SupportTools.Theme.psm1') -ErrorAction Stop; Enable-SupportToolsDarkTheme } catch { }
@@ -364,6 +366,20 @@ function Confirm-DashboardEnvironment {
     return $false
 }
 
+function Start-DashboardStandby {
+    # Starts (or restarts, after one was used) the warm standby process a few seconds later, so it does not compete with the tool just opened.
+    param([int]$DelaySeconds = 3)
+    if (-not (Get-Command Start-SupportToolsStandby -ErrorAction SilentlyContinue)) { return }
+    if ($script:StandbyTimer) { $script:StandbyTimer.Stop() }
+    $script:StandbyTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $script:StandbyTimer.Interval = [TimeSpan]::FromSeconds([Math]::Max(1, $DelaySeconds))
+    $script:StandbyTimer.Add_Tick({
+        $script:StandbyTimer.Stop()
+        try { $null = Start-SupportToolsStandby -Root $Global:ToolRoot } catch { }
+    })
+    $script:StandbyTimer.Start()
+}
+
 function Start-DashboardToolProcess {
     # Starts a tool hidden. Its error output goes to a log file; when the tool ends within seconds with an error,
     # the technician is told why (a hidden window that never appears gives no clue otherwise).
@@ -372,8 +388,18 @@ function Start-DashboardToolProcess {
     $null = New-Item -ItemType Directory -Path $logDirectory -Force
     Get-ChildItem -LiteralPath $logDirectory -Filter 'startup-*.err.txt' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-2) } | Remove-Item -Force -ErrorAction SilentlyContinue
     $errorFile = Join-Path $logDirectory ('startup-{0}-{1}.err.txt' -f $ToolKey, (Get-Date -Format 'yyyyMMddHHmmss'))
-    $process = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden `
-        -ArgumentList @('-NoProfile', '-STA', '-File', "`"$Path`"") -RedirectStandardError $errorFile -PassThru
+    $process = $null
+    # LAPS and the Monitor Console are the slowest to open: the warm standby process takes them when it is ready.
+    if ($ToolKey -in @('LAPS', 'ADLockoutMonitor') -and (Get-Command Invoke-SupportToolsStandbyTool -ErrorAction SilentlyContinue) -and $Path.StartsWith($Global:ToolRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        try {
+            $process = Invoke-SupportToolsStandbyTool -RelativePath $Path.Substring($Global:ToolRoot.Length).TrimStart('\', '/') -ErrorFile $errorFile
+            if ($process) { Start-DashboardStandby -DelaySeconds 4 }
+        } catch { $process = $null }
+    }
+    if (-not $process) {
+        $process = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden `
+            -ArgumentList @('-NoProfile', '-STA', '-File', "`"$Path`"") -RedirectStandardError $errorFile -PassThru
+    }
     if ($process) {
         $timer = New-Object System.Windows.Threading.DispatcherTimer
         $timer.Interval = [TimeSpan]::FromSeconds(10)
@@ -1607,12 +1633,14 @@ $Global:ChildPids.Clear()
 $window.Add_Closing({ Stop-SupportToolsBackgroundRead -State $script:DashboardReadState; if ($script:DashboardSearchState) { Stop-SupportToolsBackgroundRead -State $script:DashboardSearchState }; if ($script:UpdateCheckState) { Stop-SupportToolsBackgroundRead -State $script:UpdateCheckState }; if ($script:UpdateCheckTimer) { $script:UpdateCheckTimer.Stop() }; if ($script:LockoutTimer) { $script:LockoutTimer.Stop() }; if ($script:DashboardUnlockState) { Stop-SupportToolsBackgroundRead -State $script:DashboardUnlockState }; if ($script:GraphInstallState) { Stop-SupportToolsBackgroundRead -State $script:GraphInstallState } })
 $window.Add_Closed({
 $Global:ChildPids.Clear()
+if ($script:StandbyTimer) { $script:StandbyTimer.Stop() }
+if (Get-Command Stop-SupportToolsStandby -ErrorAction SilentlyContinue) { Stop-SupportToolsStandby }
 })
 
+# Dark title bar before the first paint, through the theme module's in-memory P/Invoke (no C# compile at startup).
 try {
-    Add-Type -Namespace SupportToolsNative -Name Dwm -MemberDefinition '[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);' -ErrorAction Stop
     $window.Add_SourceInitialized({
-        try { $dark = 1; $handle = (New-Object Windows.Interop.WindowInteropHelper($window)).Handle; [void][SupportToolsNative.Dwm]::DwmSetWindowAttribute($handle, 20, [ref]$dark, 4) } catch { }
+        try { Set-SupportToolsDarkTitleBar -Handle (New-Object Windows.Interop.WindowInteropHelper($window)).Handle } catch { }
     })
 } catch { }
 Update-DashboardStatus
@@ -1670,7 +1698,7 @@ $script:VersionBarDone = $false
 $window.Add_ContentRendered({
     if ($script:VersionBarDone) { return }
     $script:VersionBarDone = $true
-    $null = $window.Dispatcher.BeginInvoke([Action]{ Initialize-DashboardVersionBar; Initialize-DashboardWin32; Start-DashboardAgentEnsure }, [System.Windows.Threading.DispatcherPriority]::Background)
+    $null = $window.Dispatcher.BeginInvoke([Action]{ Initialize-DashboardVersionBar; Initialize-DashboardWin32; Start-DashboardAgentEnsure; Start-DashboardStandby -DelaySeconds 3 }, [System.Windows.Threading.DispatcherPriority]::Background)
 })
 # Environment sign-in is requested before the dashboard opens. Cancelling keeps the
 # dashboard usable; AD tools then ask for it when they are opened.
