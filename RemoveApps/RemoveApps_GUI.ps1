@@ -418,14 +418,6 @@ function Update-SessionStatusText {
     Add-SessionRun "ADM Azure" $azureValue $(if ($global:GraphConnected) { [System.Windows.Media.Brushes]::DarkViolet } else { [System.Windows.Media.Brushes]::Gray })
 }
 
-function Connect-GraphSession {
-    Import-RequiredGraphModules
-    $context = Invoke-SupportToolsGraphSignIn -Owner $window -GraphModulePath (Join-Path $supportToolsRoot 'Core\SupportTools.Graph.psm1') -Scopes @("Device.Read.All", "DeviceManagementManagedDevices.Read.All")
-    $global:GraphConnected = $true
-    $global:GraphUser = if ($context.Account) { $context.Account } else { "Connected" }
-    Update-SessionStatusText
-}
-
 function Get-AdminCredential {
     param([Parameter(Mandatory=$true)][ValidateSet("AD2","AD3")][string]$Type)
     if ($Type -eq "AD2") {
@@ -436,31 +428,6 @@ function Get-AdminCredential {
     if (-not $global:CredsAD3) { $global:CredsAD3 = Read-SupportToolsCredential -Message "Enter AD3 credentials to read AD LAPS" }
     Update-SessionStatusText
     return $global:CredsAD3
-}
-
-function Get-PasswordFromMsLapsAttribute {
-    param([object]$RawValue)
-    if ($null -eq $RawValue) { return $null }
-    $rawText = [string]$RawValue
-    if ([string]::IsNullOrWhiteSpace($rawText)) { return $null }
-    try {
-        $json = $rawText | ConvertFrom-Json -ErrorAction Stop
-        if ($json.p) { return [string]$json.p }
-        if ($json.password) { return [string]$json.password }
-        if ($json.Password) { return [string]$json.Password }
-    }
-    catch { }
-    return $rawText
-}
-
-function Convert-PasswordToCredential {
-    param(
-        [Parameter(Mandatory=$true)][string]$ComputerName,
-        [Parameter(Mandatory=$true)][System.Security.SecureString]$Password,
-        [string]$AccountName = "LocalAdmin"
-    )
-    $localAdminUser = "{0}\{1}" -f $ComputerName.ToUpper(), $AccountName
-    return [pscredential]::new($localAdminUser, $Password)
 }
 
 function Test-NetworkReachability {
@@ -501,18 +468,6 @@ function Search-ActiveDirectoryDevice {
         EntraLapsUrl = $null
         GroupNames = @()
     }
-}
-
-function Get-GraphDeviceByName {
-    param([string]$ComputerName)
-    $safeName = $ComputerName.Replace("'", "''")
-    $properties = @("id","deviceId","displayName","accountEnabled","operatingSystem","operatingSystemVersion","trustType","isCompliant","isManaged","managementType","approximateLastSignInDateTime")
-    $devices = @(Get-SupportToolsGraphDevice -Filter "displayName eq '$safeName'" -Property $properties -ConsistencyLevel eventual -ErrorAction Stop)
-    if ($devices.Count -eq 0) {
-        $devices = @(Get-SupportToolsGraphDevice -Search "`"displayName:$ComputerName`"" -Property $properties -ConsistencyLevel eventual -ErrorAction SilentlyContinue)
-    }
-    if ($devices.Count -eq 0) { return $null }
-    return ($devices | Sort-Object DisplayName | Select-Object -First 1)
 }
 
 function Get-IntuneManagedDevice {
@@ -574,25 +529,6 @@ function Get-GraphDeviceGroupNames {
         Write-OutputLine ("[WARN] Could not read Entra group membership: {0}" -f $_.Exception.Message)
     }
     return $names
-}
-
-function Open-EntraLapsPortal {
-    param([string]$Url, [string]$BrowserName = "Default browser")
-    if ([string]::IsNullOrWhiteSpace($Url)) {
-        [System.Windows.MessageBox]::Show("No Entra LAPS page is available for the current device.", "Open Entra LAPS", "OK", "Information") | Out-Null
-        return
-    }
-    if ([string]::IsNullOrWhiteSpace($BrowserName) -or $BrowserName -eq "Default browser") {
-        Start-Process $Url
-        return
-    }
-    $browserPath = Get-BrowserExecutablePath -BrowserName $BrowserName
-    if ($browserPath) {
-        Start-Process -FilePath $browserPath -ArgumentList @($Url)
-        return
-    }
-    [System.Windows.MessageBox]::Show("$BrowserName was not found on this computer. Opening with the default browser instead.", "Open Entra LAPS", "OK", "Information") | Out-Null
-    Start-Process $Url
 }
 
 function Search-EntraDevice {
@@ -678,19 +614,6 @@ function Show-DeviceResult {
     $RemoveButton.IsEnabled = $true
     $CopyTrustedHostsButton.IsEnabled = $true
     $CopyConnectWiseRepairButton.IsEnabled = $true
-}
-
-function Get-AdLapsLocalAdminCredential {
-    param([object]$Device)
-    Import-RequiredADModule
-    $credType = if ($Device.Tier -eq "T3") { "AD3" } else { "AD2" }
-    $adCred = Get-AdminCredential -Type $credType
-    $lapsComputer = Get-ADComputer -Server $ADServer -Identity $Device.Location -Properties msLAPS-Password -Credential $adCred -ErrorAction Stop
-    $password = Get-PasswordFromMsLapsAttribute -RawValue $lapsComputer.'msLAPS-Password'
-    if ([string]::IsNullOrWhiteSpace($password)) { throw "AD LAPS password is empty or unreadable for $($Device.Name)." }
-    $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
-    $accountName = Get-LocalAdminAccountName -Device $Device
-    return Convert-PasswordToCredential -ComputerName $Device.Name -Password $securePassword -AccountName $accountName
 }
 
 function Show-ManualLocalAdminCredentialDialog {

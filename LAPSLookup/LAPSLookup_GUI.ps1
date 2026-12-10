@@ -256,21 +256,6 @@ $PasswordBox = $window.FindName("PasswordBox")
 $OutputBox = $window.FindName("OutputBox")
 $ExitButton = $window.FindName("ExitButton")
 
-function Write-OutputLine {
-    param(
-        [string]$Text,
-        [string]$Color = "Black"
-    )
-
-    if (-not ($OutputBox -and $OutputBox.Document)) { return }
-
-    $run = New-Object System.Windows.Documents.Run($Text)
-    $run.Foreground = [System.Windows.Media.Brushes]::$Color
-    $paragraph = New-Object System.Windows.Documents.Paragraph($run)
-    $OutputBox.Document.Blocks.Add($paragraph)
-    $OutputBox.ScrollToEnd()
-}
-
 function Reset-ResultFields {
     $NameBlock.Text = ""
     $SourceBlock.Text = ""
