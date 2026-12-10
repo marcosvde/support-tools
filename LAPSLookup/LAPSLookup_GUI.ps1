@@ -256,12 +256,6 @@ $PasswordBox = $window.FindName("PasswordBox")
 $OutputBox = $window.FindName("OutputBox")
 $ExitButton = $window.FindName("ExitButton")
 
-function Clear-Output {
-    if ($OutputBox -and $OutputBox.Document) {
-        $OutputBox.Document.Blocks.Clear()
-    }
-}
-
 function Write-OutputLine {
     param(
         [string]$Text,
@@ -275,16 +269,6 @@ function Write-OutputLine {
     $paragraph = New-Object System.Windows.Documents.Paragraph($run)
     $OutputBox.Document.Blocks.Add($paragraph)
     $OutputBox.ScrollToEnd()
-}
-
-function Set-Status {
-    param(
-        [string]$Text,
-        [string]$Color = "Black"
-    )
-
-    $StatusBlock.Text = $Text
-    $StatusBlock.Foreground = [System.Windows.Media.Brushes]::$Color
 }
 
 function Reset-ResultFields {
@@ -303,26 +287,7 @@ function Reset-ResultFields {
 function Update-SessionStatusText {
     $SessionStatusBlock.Inlines.Clear()
 
-    function Add-SessionRun {
-        param(
-            [string]$Label,
-            [string]$Value,
-            [System.Windows.Media.Brush]$Brush
-        )
-
-        $labelRun = New-Object System.Windows.Documents.Run("${Label}: ")
-        $labelRun.Foreground = $Brush
-        $labelRun.FontWeight = "Bold"
-        $SessionStatusBlock.Inlines.Add($labelRun)
-
-        $valueRun = New-Object System.Windows.Documents.Run($Value)
-        $valueRun.Foreground = $Brush
-        $SessionStatusBlock.Inlines.Add($valueRun)
-
-        $SessionStatusBlock.Inlines.Add((New-Object System.Windows.Documents.LineBreak))
-    }
-
-    $environment = Get-SupportToolsSession
+        $environment = Get-SupportToolsSession
     $environmentValue = if ($environment) { "{0} ({1})" -f $environment.Profile.Name, $environment.Credential.UserName } else { "N/A - $ADServer" }
     $ad2Value = if ($global:CredsAD2) { $global:CredsAD2.UserName } else { "N/A - asked on first AD2 search" }
     $ad3Value = if ($global:CredsAD3) { $global:CredsAD3.UserName } else { "N/A - asked on first AD3 search" }

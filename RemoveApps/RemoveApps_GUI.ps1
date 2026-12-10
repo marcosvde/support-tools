@@ -331,22 +331,6 @@ function Write-OutputLine {
     $OutputBox.ScrollToEnd()
 }
 
-function Clear-Output {
-    if ($OutputBox -and $OutputBox.Document) {
-        $OutputBox.Document.Blocks.Clear()
-    }
-}
-
-function Set-Status {
-    param(
-        [string]$Text,
-        [string]$Color = "Black"
-    )
-
-    $StatusBlock.Text = $Text
-    $StatusBlock.Foreground = [System.Windows.Media.Brushes]::$Color
-}
-
 function Set-FooterStatus {
     param([string]$Text)
     if ($FooterStatusBlock) { $FooterStatusBlock.Text = $Text }
@@ -376,25 +360,6 @@ function ConvertTo-OneLinePowerShellCommand {
     if ([string]::IsNullOrWhiteSpace($body)) { throw "Empty command body." }
     $command = "& { $body }"
     return "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -Command `"$command`""
-}
-
-function Get-TrustedHostsFixCommand {
-    if (-not $global:CurrentDevice) { throw "Search for a target computer first." }
-    $target = Escape-SingleQuotedString -Value $global:CurrentDevice.Name
-    $scriptText = @'
-$Target = '__TARGET__'
-Set-Service -Name WinRM -StartupType Automatic -ErrorAction SilentlyContinue
-Start-Service WinRM -ErrorAction SilentlyContinue
-$Path = 'WSMan:\localhost\Client\TrustedHosts'
-$Current = (Get-Item $Path).Value
-if ([string]::IsNullOrWhiteSpace($Current)) {
-    Set-Item $Path -Value $Target -Force
-} elseif (($Current -split ',') -notcontains $Target) {
-    Set-Item $Path -Value $Target -Concatenate -Force
-}
-Get-Item $Path
-'@
-    return ConvertTo-OneLinePowerShellCommand -ScriptText ($scriptText.Replace("__TARGET__", $target))
 }
 
 function Get-RemoteAccessPreparationCommand {
@@ -444,25 +409,7 @@ function Update-SessionStatusText {
     if (-not $SessionStatusBlock) { return }
     $SessionStatusBlock.Inlines.Clear()
 
-    function Add-SessionRun {
-        param(
-            [string]$Label,
-            [string]$Value,
-            [System.Windows.Media.Brush]$Brush
-        )
-
-        $labelRun = New-Object System.Windows.Documents.Run("${Label}: ")
-        $labelRun.Foreground = $Brush
-        $labelRun.FontWeight = "Bold"
-        $SessionStatusBlock.Inlines.Add($labelRun)
-
-        $valueRun = New-Object System.Windows.Documents.Run($Value)
-        $valueRun.Foreground = $Brush
-        $SessionStatusBlock.Inlines.Add($valueRun)
-        $SessionStatusBlock.Inlines.Add((New-Object System.Windows.Documents.LineBreak))
-    }
-
-    $ad2Value = if ($global:CredsAD2) { $global:CredsAD2.UserName } else { "N/A" }
+        $ad2Value = if ($global:CredsAD2) { $global:CredsAD2.UserName } else { "N/A" }
     $ad3Value = if ($global:CredsAD3) { $global:CredsAD3.UserName } else { "N/A" }
     $azureValue = if ($global:GraphConnected) { $global:GraphUser } else { "N/A" }
 
@@ -477,11 +424,6 @@ function Connect-GraphSession {
     $global:GraphConnected = $true
     $global:GraphUser = if ($context.Account) { $context.Account } else { "Connected" }
     Update-SessionStatusText
-}
-
-function Ensure-GraphScopes {
-    param([string[]]$Scopes)
-    Invoke-SupportToolsGraphSignIn -Owner $window -GraphModulePath (Join-Path $supportToolsRoot 'Core\SupportTools.Graph.psm1') -Scopes $Scopes | Out-Null
 }
 
 function Get-AdminCredential {
@@ -914,13 +856,6 @@ function Show-ManualLocalAdminCredentialDialog {
     $result = $dialog.ShowDialog()
     if ($result -eq $true -and $state.Credential) { return $state.Credential }
     throw "Local admin credential was not provided."
-}
-
-function Get-ManualLocalAdminCredential {
-    param([object]$Device)
-    $accountName = Get-LocalAdminAccountName -Device $Device
-    $username = "{0}\{1}" -f $Device.Name.ToUpper(), $accountName
-    return Show-ManualLocalAdminCredentialDialog -Device $Device -Username $username
 }
 
 function Invoke-RemoveDefaultApps {

@@ -12,12 +12,6 @@ Import-Module (Join-Path $supportToolsRoot 'Core\SupportTools.GraphAuthenticatio
 Import-Module (Join-Path $supportToolsRoot 'Core\SupportTools.Credentials.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $supportToolsRoot 'Core\SupportTools.AdSession.psm1') -Force -ErrorAction Stop
 $global:SupportToolsModuleName = 'GlobalProtect'
-function Write-ModuleError {
-    param([Parameter(Mandatory)][System.Management.Automation.ErrorRecord]$ErrorRecord,[Parameter(Mandatory)][string]$Operation)
-    $message = Get-SupportToolsErrorMessage -ErrorRecord $ErrorRecord
-    Write-SupportToolsLog -Level Error -Message "$global:SupportToolsModuleName operation '$Operation' failed: $message"
-    return $message
-}
 $ADServer = Get-SupportToolsDirectoryServer -Default "ELCORP.GROUP"
 $global:EntraLapsBrowserChoicePath = Join-Path $ScriptRoot "EntraLapsBrowserChoice.txt"
 $global:EntraLapsBrowserChoice = "Default browser"
@@ -276,12 +270,6 @@ $InstallButton = $window.FindName("InstallButton")
 $ExitButton = $window.FindName("ExitButton")
 $FooterStatusBlock = $window.FindName("FooterStatusBlock")
 
-function Clear-Output {
-    if ($OutputBox -and $OutputBox.Document) {
-        $OutputBox.Document.Blocks.Clear()
-    }
-}
-
 function Write-OutputLine {
     param(
         [string]$Text,
@@ -295,16 +283,6 @@ function Write-OutputLine {
     $paragraph = New-Object System.Windows.Documents.Paragraph($run)
     $OutputBox.Document.Blocks.Add($paragraph)
     $OutputBox.ScrollToEnd()
-}
-
-function Set-Status {
-    param(
-        [string]$Text,
-        [string]$Color = "Black"
-    )
-
-    $StatusBlock.Text = $Text
-    $StatusBlock.Foreground = [System.Windows.Media.Brushes]::$Color
 }
 
 function Set-ClipboardText {
@@ -338,21 +316,6 @@ function ConvertTo-OneLinePowerShellCommand {
     return "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -Command `"$command`""
 }
 
-function Get-TrustedHostsFixCommand {
-    if (-not $global:CurrentDevice) { throw "Search for a target computer first." }
-    $target = Escape-SingleQuotedString -Value $global:CurrentDevice.Name
-    $scriptText = @'
-$Target = '__TARGET__'
-Set-Service -Name WinRM -StartupType Automatic -ErrorAction SilentlyContinue
-Start-Service WinRM -ErrorAction SilentlyContinue
-$Path = 'WSMan:\localhost\Client\TrustedHosts'
-$Current = (Get-Item $Path).Value
-if ([string]::IsNullOrWhiteSpace($Current)) { Set-Item $Path -Value $Target -Force } elseif (($Current -split ',') -notcontains $Target) { Set-Item $Path -Value $Target -Concatenate -Force }
-Get-Item $Path
-'@
-    return ConvertTo-OneLinePowerShellCommand -ScriptText ($scriptText.Replace("__TARGET__", $target))
-}
-
 function Get-RemoteAccessErrorCategory {
     param([string]$Message)
     if ([string]::IsNullOrWhiteSpace($Message)) { return "Unknown" }
@@ -377,25 +340,7 @@ function Reset-DeviceFields {
 function Update-SessionStatusText {
     $SessionStatusBlock.Inlines.Clear()
 
-    function Add-SessionRun {
-        param(
-            [string]$Label,
-            [string]$Value,
-            [System.Windows.Media.Brush]$Brush
-        )
-
-        $labelRun = New-Object System.Windows.Documents.Run("${Label}: ")
-        $labelRun.Foreground = $Brush
-        $labelRun.FontWeight = "Bold"
-        $SessionStatusBlock.Inlines.Add($labelRun)
-
-        $valueRun = New-Object System.Windows.Documents.Run($Value)
-        $valueRun.Foreground = $Brush
-        $SessionStatusBlock.Inlines.Add($valueRun)
-        $SessionStatusBlock.Inlines.Add((New-Object System.Windows.Documents.LineBreak))
-    }
-
-    $ad2Value = if ($global:CredsAD2) { $global:CredsAD2.UserName } else { "N/A" }
+        $ad2Value = if ($global:CredsAD2) { $global:CredsAD2.UserName } else { "N/A" }
     $ad3Value = if ($global:CredsAD3) { $global:CredsAD3.UserName } else { "N/A" }
     $azureValue = if ($global:GraphConnected) { $global:GraphUser } else { "N/A" }
 
@@ -412,11 +357,6 @@ function Connect-GraphSession {
     $global:GraphConnected = $true
     $global:GraphUser = if ($context.Account) { $context.Account } else { "Connected" }
     Update-SessionStatusText
-}
-
-function Ensure-GraphScopes {
-    param([string[]]$Scopes)
-    Invoke-SupportToolsGraphSignIn -Owner $window -GraphModulePath (Join-Path $supportToolsRoot 'Core\SupportTools.Graph.psm1') -Scopes $Scopes | Out-Null
 }
 
 function Get-AdminCredential {
@@ -785,15 +725,6 @@ function Get-AdLapsLocalAdminCredential {
     $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
     $accountName = Get-LocalAdminAccountName -Device $Device
     return Convert-PasswordToCredential -ComputerName $Device.Name -Password $securePassword -AccountName $accountName
-}
-
-function Get-ManualLocalAdminCredential {
-    param([object]$Device)
-
-    $accountName = Get-LocalAdminAccountName -Device $Device
-    $username = "{0}\{1}" -f $Device.Name.ToUpper(), $accountName
-
-    return Show-ManualLocalAdminCredentialDialog -Device $Device -Username $username
 }
 
 function Show-ManualLocalAdminCredentialDialog {

@@ -95,3 +95,98 @@ function Import-RequiredADModule {
     }
     Import-Module ActiveDirectory -ErrorAction Stop
 }
+
+function Add-SessionRun {
+        param(
+            [string]$Label,
+            [string]$Value,
+            [System.Windows.Media.Brush]$Brush
+        )
+
+        $labelRun = New-Object System.Windows.Documents.Run("${Label}: ")
+        $labelRun.Foreground = $Brush
+        $labelRun.FontWeight = "Bold"
+        $SessionStatusBlock.Inlines.Add($labelRun)
+
+        $valueRun = New-Object System.Windows.Documents.Run($Value)
+        $valueRun.Foreground = $Brush
+        $SessionStatusBlock.Inlines.Add($valueRun)
+        $SessionStatusBlock.Inlines.Add((New-Object System.Windows.Documents.LineBreak))
+    }
+
+function Get-TrustedHostsFixCommand {
+    if (-not $global:CurrentDevice) { throw "Search for a target computer first." }
+    $target = Escape-SingleQuotedString -Value $global:CurrentDevice.Name
+    $scriptText = @'
+$Target = '__TARGET__'
+Set-Service -Name WinRM -StartupType Automatic -ErrorAction SilentlyContinue
+Start-Service WinRM -ErrorAction SilentlyContinue
+$Path = 'WSMan:\localhost\Client\TrustedHosts'
+$Current = (Get-Item $Path).Value
+if ([string]::IsNullOrWhiteSpace($Current)) {
+    Set-Item $Path -Value $Target -Force
+} elseif (($Current -split ',') -notcontains $Target) {
+    Set-Item $Path -Value $Target -Concatenate -Force
+}
+Get-Item $Path
+'@
+    return ConvertTo-OneLinePowerShellCommand -ScriptText ($scriptText.Replace("__TARGET__", $target))
+}
+
+function Set-Status {
+    param(
+        [string]$Text,
+        [string]$Color = "Black"
+    )
+
+    $StatusBlock.Text = $Text
+    $StatusBlock.Foreground = [System.Windows.Media.Brushes]::$Color
+}
+
+function New-TemporaryAdminDrive {
+    param(
+        [string]$ComputerName,
+        [pscredential]$Credential
+    )
+
+    $driveName = "RIV" + ([guid]::NewGuid().ToString("N").Substring(0,8))
+    $root = "\\$ComputerName\C$"
+
+    New-PSDrive -Name $driveName -PSProvider FileSystem -Root $root -Credential $Credential -Scope Script -ErrorAction Stop | Out-Null
+    return [pscustomobject]@{
+        Name = $driveName
+        Root = "${driveName}:"
+    }
+}
+
+function Clear-Output {
+    if ($OutputBox -and $OutputBox.Document) {
+        $OutputBox.Document.Blocks.Clear()
+    }
+}
+
+function Get-ManualLocalAdminCredential {
+    param([object]$Device)
+    $accountName = Get-LocalAdminAccountName -Device $Device
+    $username = "{0}\{1}" -f $Device.Name.ToUpper(), $accountName
+    return Show-ManualLocalAdminCredentialDialog -Device $Device -Username $username
+}
+
+function Write-ModuleError {
+    param([Parameter(Mandatory)][System.Management.Automation.ErrorRecord]$ErrorRecord,[Parameter(Mandatory)][string]$Operation)
+    $message = Get-SupportToolsErrorMessage -ErrorRecord $ErrorRecord
+    Write-SupportToolsLog -Level Error -Message "$global:SupportToolsModuleName operation '$Operation' failed: $message"
+    return $message
+}
+
+function Ensure-GraphScopes {
+    param([string[]]$Scopes)
+    Invoke-SupportToolsGraphSignIn -Owner $window -GraphModulePath (Join-Path $supportToolsRoot 'Core\SupportTools.Graph.psm1') -Scopes $Scopes | Out-Null
+}
+
+function Remove-TemporaryAdminDrive {
+    param([string]$Name)
+
+    if ([string]::IsNullOrWhiteSpace($Name)) { return }
+    try { Remove-PSDrive -Name $Name -Force -ErrorAction SilentlyContinue } catch { }
+}
