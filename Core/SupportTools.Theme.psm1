@@ -11,18 +11,19 @@
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 
-if (-not ('SupportToolsDwmTheme' -as [type])) {
-    Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class SupportToolsDwmTheme {
-    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-    public static void UseDarkTitleBar(IntPtr handle) {
-        int on = 1;
-        try { if (DwmSetWindowAttribute(handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(handle, 19, ref on, 4); } catch { }
-    }
+# One P/Invoke declaration, emitted in memory (System.Reflection.Emit): no C# compiler run, no temporary DLL on disk.
+if (-not ('SupportToolsDwmNative' -as [type])) {
+    $dynamicAssembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'SupportToolsDwmNativeAssembly'), [Reflection.Emit.AssemblyBuilderAccess]::Run)
+    $dynamicType = $dynamicAssembly.DefineDynamicModule('SupportToolsDwmNativeModule').DefineType('SupportToolsDwmNative', 'Public, Abstract, Sealed, AnsiClass, BeforeFieldInit')
+    $dynamicMethod = $dynamicType.DefinePInvokeMethod('DwmSetWindowAttribute', 'dwmapi.dll', 'Public, Static, PinvokeImpl', [Reflection.CallingConventions]::Standard, [int], [Type[]]@([IntPtr], [int], [int].MakeByRefType(), [int]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Ansi)
+    $dynamicMethod.SetImplementationFlags($dynamicMethod.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    [void]$dynamicType.CreateType()
 }
-'@
+
+function Set-SupportToolsDarkTitleBar {
+    param([IntPtr]$Handle)
+    $on = 1
+    try { if ([SupportToolsDwmNative]::DwmSetWindowAttribute($Handle, 20, [ref]$on, 4) -ne 0) { [void][SupportToolsDwmNative]::DwmSetWindowAttribute($Handle, 19, [ref]$on, 4) } } catch { }
 }
 
 $script:ThemeRegistered = $false
@@ -417,7 +418,7 @@ function Set-SupportToolsDarkTheme {
     # Window backgrounds are always neutral dark (pale blue/gray page colors would otherwise keep a tint).
     if ($null -eq $bg -or $bg.Color.A -eq 0 -or (Convert-SupportToolsColor -Color $bg.Color -Role Background) -ne $bg.Color) { $Window.Background = New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color]::FromRgb(0x2B, 0x2B, 0x2B)) }
     $Window.Foreground = New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color]::FromRgb(0xE6, 0xE6, 0xE6))
-    try { [SupportToolsDwmTheme]::UseDarkTitleBar((New-Object Windows.Interop.WindowInteropHelper $Window).EnsureHandle()) } catch { }
+    try { Set-SupportToolsDarkTitleBar -Handle (New-Object Windows.Interop.WindowInteropHelper $Window).EnsureHandle() } catch { }
     Update-SupportToolsElementTheme $Window
     # Re-apply while the window is open (dynamic rows, status colors set from code).
     $timer = New-Object Windows.Threading.DispatcherTimer

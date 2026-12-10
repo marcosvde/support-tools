@@ -7,15 +7,17 @@ function Initialize-DashboardWin32 {
     # Compiling the native helper costs about half a second, so the launcher (which already starts PowerShell
     # hidden) sets SUPPORTTOOLS_LAUNCHER and the helper is compiled after the window is on screen.
     if ('Win32' -as [type]) { return }
-    Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class Win32 {
-    [DllImport("user32.dll")] public static extern int ShowWindow(int hwnd, int nCmdShow);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-    [DllImport("kernel32.dll")] public static extern int GetConsoleWindow();
-}
-"@
+    # Declared in memory (System.Reflection.Emit): no C# compiler run and no temporary DLL on disk.
+    $assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'DashboardWin32Assembly'), [Reflection.Emit.AssemblyBuilderAccess]::Run)
+    $type = $assembly.DefineDynamicModule('DashboardWin32Module').DefineType('Win32', 'Public, Class, BeforeFieldInit')
+    foreach ($import in @(
+            @{ Name = 'ShowWindow'; Dll = 'user32.dll'; Return = [int]; Params = [Type[]]@([int], [int]) },
+            @{ Name = 'SetForegroundWindow'; Dll = 'user32.dll'; Return = [bool]; Params = [Type[]]@([IntPtr]) },
+            @{ Name = 'GetConsoleWindow'; Dll = 'kernel32.dll'; Return = [int]; Params = [Type[]]@() })) {
+        $method = $type.DefinePInvokeMethod($import.Name, $import.Dll, 'Public, Static, PinvokeImpl', [Reflection.CallingConventions]::Standard, $import.Return, $import.Params, [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Ansi)
+        $method.SetImplementationFlags($method.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+    }
+    [void]$type.CreateType()
 }
 if (-not $env:SUPPORTTOOLS_LAUNCHER) {
     Initialize-DashboardWin32
