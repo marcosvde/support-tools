@@ -3,7 +3,10 @@ Set-StrictMode -Version 2.0
 
 # Only native code runs on the cleanup thread. PowerShell callbacks belong to
 # the owning WPF dispatcher, never to a ThreadPool thread without a runspace.
-if (-not ('SupportTools.BackgroundReadLease' -as [type])) {
+# Compiled on the first read, not when the module is imported: the compile costs several hundred
+# milliseconds, and a window should not wait for it before it is on screen.
+function Initialize-SupportToolsBackgroundLease {
+  if (-not ('SupportTools.BackgroundReadLease' -as [type])) {
     Add-Type -ErrorAction Stop -ReferencedAssemblies @([System.Management.Automation.PowerShell].Assembly.Location, 'System.dll', 'System.Core.dll') -TypeDefinition @'
 using System;
 using System.Management.Automation;
@@ -67,6 +70,7 @@ namespace SupportTools {
     }
 }
 '@
+  }
 }
 
 function Start-SupportToolsBackgroundRead {
@@ -85,6 +89,7 @@ function Start-SupportToolsBackgroundRead {
     if (-not $Dispatcher.CheckAccess()) { throw 'Start the read on the owning UI dispatcher.' }
     if ($State.Operation) { throw 'A read is already running.' }
 
+    Initialize-SupportToolsBackgroundLease
     $queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[object]'
     # Preserve the empty queue as one argument; PowerShell enumerates collections.
     $lease = [SupportTools.BackgroundReadLease]::new($Worker.ToString(), [object[]](@($Arguments) + ,$queue))
