@@ -115,6 +115,177 @@ function Invoke-SupportToolsAdCommand {
     & $Command @query
 }
 
+function Invoke-SupportToolsAdCommandBatch {
+    # Runs several read-only requests with ONE round trip to the jump server (a remote call costs a network round trip each).
+    # Returns one array per request, in order. Any failing request throws, like a single Invoke-SupportToolsAdCommand would.
+    param([Parameter(Mandatory)]$Context, [Parameter(Mandatory)][object[]]$Requests)
+    $prepared = @()
+    foreach ($request in $Requests) {
+        $command = [string]$request.Command
+        if ($command -notin $script:AllowedAdCommands) { throw "Unsupported Active Directory command: $command" }
+        if ($command -notlike 'Get-*') { throw "The batch is read-only; refused: $command" }
+        $query = @{} + $(if ($request.Parameters) { [hashtable]$request.Parameters } else { @{} })
+        $query.Server = $Context.Server
+        $effective = if ($request.PSObject.Properties['Credential'] -and $request.Credential) { $request.Credential } else { $Context.Credential }
+        if ($effective) { $query.Credential = $effective } else { $query.Remove('Credential') }
+        $query.ErrorAction = 'Stop'
+        $tolerate = [bool]($request.PSObject.Properties['TolerateNotFound'] -and $request.TolerateNotFound)
+        $prepared += [pscustomobject]@{ Command = $command; Query = $query; Tolerate = $tolerate }
+    }
+    if ($Context.Session) {
+        $remote = @(Invoke-Command -Session $Context.Session -ErrorAction Stop -ArgumentList (,$prepared) -ScriptBlock {
+            param($Items)
+            $ErrorActionPreference = 'Stop'
+            if (-not (Get-Module -Name ActiveDirectory)) { $env:ADPS_LoadDefaultDrive = 0; Import-Module ActiveDirectory -ErrorAction Stop }
+            foreach ($item in $Items) {
+                $query = $item.Query
+                try { , @(& $item.Command @query) }
+                catch {
+                    # An identity that does not exist is an empty answer when the caller tolerates it; anything else fails the batch.
+                    if ($item.Tolerate -and $_.FullyQualifiedErrorId -match 'ADIdentityNotFoundException') { , @() } else { throw }
+                }
+            }
+        })
+        return , $remote
+    }
+    if (-not (Get-Module -Name ActiveDirectory)) { $env:ADPS_LoadDefaultDrive = 0; Import-Module ActiveDirectory -ErrorAction Stop }
+    $local = @()
+    foreach ($item in $prepared) {
+        $query = $item.Query
+        try { $local += , @(& $item.Command @query) }
+        catch { if ($item.Tolerate -and $_.FullyQualifiedErrorId -match 'ADIdentityNotFoundException') { $local += , @() } else { throw } }
+    }
+    return , $local
+}
+
+# --- Reusable directory context -------------------------------------------------------------------------------------------
+# Opening a context costs a jump-server session (and the remote ActiveDirectory module load) plus a Get-ADDomain read. Searches and
+# unlocks run in short-lived background runspaces, so a validated context is kept for the process (AppDomain data) and reused while
+# its session is healthy. One user at a time: a context in use is never shared (the second caller opens a private one, as before).
+# Idle contexts are closed after $script:AdContextIdleMinutes. The credential stays in this process's memory only, as before.
+$script:AdContextIdleMinutes = 15
+
+function Get-SupportToolsAdContextStore {
+    $store = [AppDomain]::CurrentDomain.GetData('SupportToolsAdContextStore')
+    if (-not $store) {
+        $created = [hashtable]::Synchronized(@{})
+        # Two runspaces racing to create it: the first SetData wins, the other re-reads.
+        [AppDomain]::CurrentDomain.SetData('SupportToolsAdContextStore', $created)
+        $store = [AppDomain]::CurrentDomain.GetData('SupportToolsAdContextStore')
+    }
+    return $store
+}
+
+function Get-SupportToolsAdContextKey {
+    param($Profile, [pscredential]$Credential)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $fingerprint = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($Credential.UserName + "`n" + $Credential.GetNetworkCredential().Password)))).Replace('-', '') }
+    finally { $sha.Dispose() }
+    return ('{0}|{1}|{2}' -f ([string]$Profile.Name).ToLowerInvariant(), ([string]$Profile.JumpServer).ToLowerInvariant(), $fingerprint)
+}
+
+function Test-SupportToolsAdContextHealthy {
+    param($Context)
+    if (-not $Context) { return $false }
+    if ($Context.PSObject.Properties['Broken'] -and $Context.Broken) { return $false }
+    if (-not $Context.Session) { return $true }
+    try { return ($Context.Session.State -eq 'Opened' -and $Context.Session.Availability -eq 'Available') } catch { return $false }
+}
+
+function Remove-SupportToolsAdContextEntry {
+    param($Store, [string]$Key)
+    $entry = $Store[$Key]
+    $Store.Remove($Key)
+    if ($entry -and $entry.Context) { Disconnect-SupportToolsAdEnvironment $entry.Context }
+}
+
+function Enter-SupportToolsAdContext {
+    # Returns a connected context: the cached one when it is idle and healthy, otherwise a new one (cached when the slot is free).
+    param([Parameter(Mandatory)]$Profile, [Parameter(Mandatory)][pscredential]$Credential)
+    $store = Get-SupportToolsAdContextStore
+    $key = Get-SupportToolsAdContextKey -Profile $Profile -Credential $Credential
+    $now = [datetime]::UtcNow
+    $reuse = $null; $slotFree = $false
+    [Threading.Monitor]::Enter($store.SyncRoot)
+    try {
+        foreach ($staleKey in @($store.Keys | Where-Object { $store[$_].LastUsedUtc.AddMinutes($script:AdContextIdleMinutes) -lt $now -and -not $store[$_].Busy })) { Remove-SupportToolsAdContextEntry -Store $store -Key $staleKey }
+        $entry = $store[$key]
+        if ($entry) {
+            if ($entry.Busy) { $slotFree = $false }
+            elseif (Test-SupportToolsAdContextHealthy $entry.Context) { $entry.Busy = $true; $entry.LastUsedUtc = $now; $reuse = $entry.Context }
+            else { Remove-SupportToolsAdContextEntry -Store $store -Key $key; $slotFree = $true }
+        }
+        else { $slotFree = $true }
+        if ($slotFree) { $store[$key] = @{ Context = $null; Busy = $true; LastUsedUtc = $now } }   # reserve the slot while connecting
+    }
+    finally { [Threading.Monitor]::Exit($store.SyncRoot) }
+    if ($reuse) { return $reuse }
+    try { $context = Connect-SupportToolsAdEnvironment -Profile $Profile -Credential $Credential }
+    catch {
+        if ($slotFree) { [Threading.Monitor]::Enter($store.SyncRoot); try { $store.Remove($key) } finally { [Threading.Monitor]::Exit($store.SyncRoot) } }
+        throw
+    }
+    $cached = $false
+    if ($slotFree) {
+        [Threading.Monitor]::Enter($store.SyncRoot)
+        try { if ($store.ContainsKey($key)) { $store[$key].Context = $context; $cached = $true } }   # the slot is gone when the cache was cleared meanwhile
+        finally { [Threading.Monitor]::Exit($store.SyncRoot) }
+    }
+    $context | Add-Member -NotePropertyName CacheKey -NotePropertyValue $(if ($cached) { $key } else { $null }) -Force
+    return $context
+}
+
+function Exit-SupportToolsAdContext {
+    # Gives a context back: a cached one stays open for the next caller, a private one is closed.
+    param($Context)
+    if (-not $Context) { return }
+    $key = if ($Context.PSObject.Properties['CacheKey']) { $Context.CacheKey } else { $null }
+    if (-not $key) { Disconnect-SupportToolsAdEnvironment $Context; return }
+    $store = Get-SupportToolsAdContextStore
+    [Threading.Monitor]::Enter($store.SyncRoot)
+    try {
+        $entry = $store[$key]
+        if ($entry -and [object]::ReferenceEquals($entry.Context, $Context)) {
+            if (Test-SupportToolsAdContextHealthy $Context) { $entry.Busy = $false; $entry.LastUsedUtc = [datetime]::UtcNow }
+            else { Remove-SupportToolsAdContextEntry -Store $store -Key $key }
+        }
+        else { Disconnect-SupportToolsAdEnvironment $Context }
+    }
+    finally { [Threading.Monitor]::Exit($store.SyncRoot) }
+}
+
+function Register-SupportToolsAdContext {
+    # Keeps a context that was just opened and validated (the environment sign-in) as the idle cached one.
+    param([Parameter(Mandatory)]$Context, [Parameter(Mandatory)][pscredential]$Credential)
+    $store = Get-SupportToolsAdContextStore
+    $key = Get-SupportToolsAdContextKey -Profile $Context.Profile -Credential $Credential
+    [Threading.Monitor]::Enter($store.SyncRoot)
+    try {
+        $existing = $store[$key]
+        if ($existing -and $existing.Context -and -not [object]::ReferenceEquals($existing.Context, $Context)) {
+            if ($existing.Busy) { return $false }
+            Remove-SupportToolsAdContextEntry -Store $store -Key $key
+        }
+        $Context | Add-Member -NotePropertyName CacheKey -NotePropertyValue $key -Force
+        $store[$key] = @{ Context = $Context; Busy = $false; LastUsedUtc = [datetime]::UtcNow }
+        return $true
+    }
+    finally { [Threading.Monitor]::Exit($store.SyncRoot) }
+}
+
+function Clear-SupportToolsAdContextCache {
+    # Sign-out or exit: closes every idle cached context. A context still in use is closed when its caller gives it back.
+    $store = Get-SupportToolsAdContextStore
+    [Threading.Monitor]::Enter($store.SyncRoot)
+    try {
+        foreach ($key in @($store.Keys)) {
+            if ($store[$key].Busy) { if ($store[$key].Context) { $store[$key].Context.CacheKey = $null }; $store.Remove($key) }
+            else { Remove-SupportToolsAdContextEntry -Store $store -Key $key }
+        }
+    }
+    finally { [Threading.Monitor]::Exit($store.SyncRoot) }
+}
+
 function Disconnect-SupportToolsAdEnvironment {
     param($Context)
     if ($Context -and $Context.Session) {
@@ -502,4 +673,4 @@ function Show-SupportToolsAdminCredentialDialog {
     return $state.Result
 }
 
-Export-ModuleMember -Function Find-SupportToolsDomainControllers, Show-SupportToolsDomainControllerPicker, Show-SupportToolsAdminCredentialDialog, Get-SupportToolsJumpServerStorePath, New-SupportToolsJumpServerProfile, Get-SupportToolsJumpServerList, Save-SupportToolsJumpServerList, Set-SupportToolsJumpServerProfile, ConvertTo-SupportToolsRememberedSecret, ConvertFrom-SupportToolsRememberedSecret, Invoke-SupportToolsAdCommand, Connect-SupportToolsAdEnvironment, Disconnect-SupportToolsAdEnvironment, Show-SupportToolsJumpServerDialog
+Export-ModuleMember -Function Find-SupportToolsDomainControllers, Show-SupportToolsDomainControllerPicker, Show-SupportToolsAdminCredentialDialog, Get-SupportToolsJumpServerStorePath, New-SupportToolsJumpServerProfile, Get-SupportToolsJumpServerList, Save-SupportToolsJumpServerList, Set-SupportToolsJumpServerProfile, ConvertTo-SupportToolsRememberedSecret, ConvertFrom-SupportToolsRememberedSecret, Invoke-SupportToolsAdCommand, Invoke-SupportToolsAdCommandBatch, Connect-SupportToolsAdEnvironment, Disconnect-SupportToolsAdEnvironment, Enter-SupportToolsAdContext, Exit-SupportToolsAdContext, Register-SupportToolsAdContext, Clear-SupportToolsAdContextCache, Show-SupportToolsJumpServerDialog

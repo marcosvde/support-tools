@@ -687,8 +687,21 @@ $SearchButton.Add_Click({
 
     # 1) Try as Computer
     $adComputer = $null
+    $prefetchedUser = $null; $userPrefetched = $false
     try {
-        $adComputer = Invoke-ADToolsRead -Command Get-ADComputer -Parameters @{Server=$ADServer;Identity=$inputName;Properties=@('DistinguishedName','Enabled','ObjectGUID')}
+        if ($global:ADContext.Session) {
+            # Through a jump server every read is a network round trip: ask for the computer and the user in one trip
+            # (an unknown name is an empty answer). Same properties and rules as the separate reads below.
+            $answers = Invoke-SupportToolsAdCommandBatch -Context $global:ADContext -Requests @(
+                [pscustomobject]@{ Command = 'Get-ADComputer'; TolerateNotFound = $true; Parameters = @{Identity=$inputName;Properties=@('DistinguishedName','Enabled','ObjectGUID')} },
+                [pscustomobject]@{ Command = 'Get-ADUser'; TolerateNotFound = $true; Parameters = @{Identity=$inputName;Properties=@('DistinguishedName','Enabled','ObjectGUID')} })
+            $adComputer = @($answers[0]) | Select-Object -First 1
+            $prefetchedUser = @($answers[1]) | Select-Object -First 1
+            $userPrefetched = $true
+        }
+        else {
+            $adComputer = Invoke-ADToolsRead -Command Get-ADComputer -Parameters @{Server=$ADServer;Identity=$inputName;Properties=@('DistinguishedName','Enabled','ObjectGUID')}
+        }
     } catch {
         if ($_.FullyQualifiedErrorId -notmatch 'ADIdentityNotFoundException') {
             $message = Write-ADToolsError -ErrorRecord $_ -Operation "search computer in Active Directory"
@@ -746,7 +759,8 @@ $SearchButton.Add_Click({
 # 2) Try as User (sAMAccountName)
     $adUser = $null
     try {
-        $adUser = Invoke-ADToolsRead -Command Get-ADUser -Parameters @{Server=$ADServer;Identity=$inputName;Properties=@('DistinguishedName','Enabled','ObjectGUID')}
+        if ($userPrefetched) { $adUser = $prefetchedUser }
+        else { $adUser = Invoke-ADToolsRead -Command Get-ADUser -Parameters @{Server=$ADServer;Identity=$inputName;Properties=@('DistinguishedName','Enabled','ObjectGUID')} }
     } catch {
         if ($_.FullyQualifiedErrorId -notmatch 'ADIdentityNotFoundException') {
             $message = Write-ADToolsError -ErrorRecord $_ -Operation "search user in Active Directory"

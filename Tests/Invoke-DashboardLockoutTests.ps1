@@ -101,6 +101,8 @@ try {
     function Import-Module { }
     function Connect-SupportToolsAdEnvironment { param($Profile, $Credential) [pscustomobject]@{ Server = 'dc01' } }
     function Disconnect-SupportToolsAdEnvironment { param($Context) }
+    function Enter-SupportToolsAdContext { param($Profile, $Credential) [pscustomobject]@{ Server = 'dc01' } }
+    function Exit-SupportToolsAdContext { param($Context) }
     function Write-ADLockoutUnlockAuditEntry { param($RuntimeRoot, $TargetSamAccountName, $TargetObjectGuid, $TargetDistinguishedName, $PerformedByAccount, $ConsoleUser, $Result, $ErrorMessage, $PostUnlockConfirmedUnlocked) $script:Audit += [pscustomobject]@{ Sam = $TargetSamAccountName; Result = $Result; Confirmed = $PostUnlockConfirmedUnlocked; By = $PerformedByAccount } }
     function Invoke-SupportToolsAdCommand {
         param($Context, $Command, $Parameters, $Credential)

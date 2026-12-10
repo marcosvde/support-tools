@@ -192,8 +192,12 @@ function Request-DashboardEnvironment {
     $context = Show-SupportToolsJumpServerDialog -ToolName 'Support Tools'
     if (-not $context) { return $false }
     Publish-SupportToolsSession -Context $context
-    # Tools open their own jump server sessions; the dashboard only keeps the validated sign-in.
-    Disconnect-SupportToolsAdEnvironment $context
+    # Tools open their own jump server sessions. The validated session stays open as the idle cached context, so the
+    # first search and unlock skip the jump-server connect (it is closed on sign-out, exit or after 15 idle minutes).
+    $kept = $false
+    try { Clear-SupportToolsAdContextCache } catch { }
+    try { $kept = Register-SupportToolsAdContext -Context $context -Credential $context.Credential } catch { }
+    if (-not $kept) { Disconnect-SupportToolsAdEnvironment $context }
     Update-DashboardEnvironment
     if ($StatusText) { $StatusText.Text = "Signed in to $($context.Profile.Name)." }
     return $true
@@ -946,6 +950,7 @@ $DiagnosticsButton.Add_Click({ Start-DashboardDiagnostics })
 $EnvironmentButton.Add_Click({ $null = Request-DashboardEnvironment })
 $SignOutButton.Add_Click({
     Clear-SupportToolsSession
+    try { Clear-SupportToolsAdContextCache } catch { }
     Update-DashboardEnvironment
     $StatusText.Text = 'Signed out. Tools opened from now on will not receive the environment sign-in.'
 })
@@ -1017,21 +1022,34 @@ function Invoke-DashboardSearchRead {
     param($Request, $Progress)
     $ErrorActionPreference = 'Stop'
     Import-Module -Name $Request.ModulePath -Force -ErrorAction Stop
-    $context = Connect-SupportToolsAdEnvironment -Profile $Request.Profile -Credential $Request.Credential
-    try {
-        $q = $Request.Query
-        $computers = @(Invoke-SupportToolsAdCommand -Context $context -Command 'Get-ADComputer' -Parameters @{
-            LDAPFilter = "(|(name=$q*)(dnshostname=$q*))"; Properties = @('OperatingSystem', 'Enabled', 'DistinguishedName'); ResultSetSize = 8 })
-        $users = @(Invoke-SupportToolsAdCommand -Context $context -Command 'Get-ADUser' -Parameters @{
+    # A validated context is reused between searches (no new jump-server session each time); computers and users
+    # are read in one round trip. A stale cached session is dropped and the search retried once on a fresh one.
+    $q = $Request.Query
+    $batch = @(
+        [pscustomobject]@{ Command = 'Get-ADComputer'; Parameters = @{
+            LDAPFilter = "(|(name=$q*)(dnshostname=$q*))"; Properties = @('OperatingSystem', 'Enabled', 'DistinguishedName'); ResultSetSize = 8 } }
+        [pscustomobject]@{ Command = 'Get-ADUser'; Parameters = @{
             LDAPFilter = "(&(objectCategory=person)(|(samaccountname=$q*)(displayname=*$q*)(userprincipalname=$q*)(mail=$q*)))"
-            Properties = @('DisplayName', 'Enabled', 'LockedOut', 'mail', 'Department', 'DistinguishedName'); ResultSetSize = 8 })
+            Properties = @('DisplayName', 'Enabled', 'LockedOut', 'mail', 'Department', 'DistinguishedName'); ResultSetSize = 8 } }
+    )
+    $context = Enter-SupportToolsAdContext -Profile $Request.Profile -Credential $Request.Credential
+    try {
+        try { $answers = Invoke-SupportToolsAdCommandBatch -Context $context -Requests $batch }
+        catch {
+            if (-not ($context.PSObject.Properties['CacheKey'] -and $context.CacheKey -and $context.Session)) { throw }
+            $context | Add-Member -NotePropertyName Broken -NotePropertyValue $true -Force
+            Exit-SupportToolsAdContext $context   # a broken context is closed and dropped from the cache
+            $context =Enter-SupportToolsAdContext -Profile $Request.Profile -Credential $Request.Credential
+            $answers = Invoke-SupportToolsAdCommandBatch -Context $context -Requests $batch
+        }
+        $computers = @($answers[0]); $users = @($answers[1])
         $shortOu = { param($dn) $parts = @(([string]$dn -split ',(?=(?:OU|CN)=)') | Where-Object { $_ -like 'OU=*' } | ForEach-Object { $_.Substring(3) }); if ($parts.Count) { ($parts | Select-Object -First 3) -join ' / ' } else { '' } }
         return [pscustomobject]@{
             Computers = @($computers | ForEach-Object { [pscustomobject]@{ Name = [string]$_.Name; Os = [string]$_.OperatingSystem; Enabled = [bool]$_.Enabled; Ou = (& $shortOu $_.DistinguishedName) } })
             Users = @($users | ForEach-Object { [pscustomobject]@{ Sam = [string]$_.SamAccountName; Display = [string]$_.DisplayName; Enabled = [bool]$_.Enabled; Locked = [bool]$_.LockedOut; Mail = [string]$_.mail; Department = [string]$_.Department; Ou = (& $shortOu $_.DistinguishedName) } })
         }
     }
-    finally { Disconnect-SupportToolsAdEnvironment $context }
+    finally { Exit-SupportToolsAdContext $context }
 }
 
 function Add-DashboardResultRow {
@@ -1189,10 +1207,18 @@ function Invoke-DashboardUnlockRead {
     # Get-ADLockoutTier lives in the Core module; the background runspace does not inherit the dashboard's modules.
     $moduleDirectory = Split-Path -Parent $Request.ConsoleModulePath
     if ($moduleDirectory) { Import-Module -Name (Join-Path $moduleDirectory 'ADLockoutMonitor.Core.psm1') -Force -ErrorAction Stop }
-    $context = Connect-SupportToolsAdEnvironment -Profile $Request.Profile -Credential $Request.Credential
+    $context = Enter-SupportToolsAdContext -Profile $Request.Profile -Credential $Request.Credential
     try {
-        $found = @(Invoke-SupportToolsAdCommand -Context $context -Command 'Get-ADUser' -Parameters @{
-            LDAPFilter = "(samaccountname=$($Request.SamFilter))"; Properties = @('LockedOut', 'DistinguishedName', 'ObjectGUID') })
+        $lookup = @{ LDAPFilter = "(samaccountname=$($Request.SamFilter))"; Properties = @('LockedOut', 'DistinguishedName', 'ObjectGUID') }
+        try { $found = @(Invoke-SupportToolsAdCommand -Context $context -Command 'Get-ADUser' -Parameters $lookup) }
+        catch {
+            # Read-only lookup: a stale cached session is dropped and the lookup retried once on a fresh one (never the unlock itself).
+            if (-not ($context.PSObject.Properties['CacheKey'] -and $context.CacheKey -and $context.Session)) { throw }
+            $context | Add-Member -NotePropertyName Broken -NotePropertyValue $true -Force
+            Exit-SupportToolsAdContext $context
+            $context = Enter-SupportToolsAdContext -Profile $Request.Profile -Credential $Request.Credential
+            $found = @(Invoke-SupportToolsAdCommand -Context $context -Command 'Get-ADUser' -Parameters $lookup)
+        }
         if ($found.Count -ne 1) { throw "Account '$($Request.Sam)' was not found (or is ambiguous)." }
         $user = $found[0]
         $failure = $null; $verified = $false
@@ -1216,7 +1242,7 @@ function Invoke-DashboardUnlockRead {
         } catch { }
         return [pscustomobject]@{ Sam = $Request.Sam; Success = $verified; Error = $failure }
     }
-    finally { Disconnect-SupportToolsAdEnvironment $context }
+    finally { Exit-SupportToolsAdContext $context }
 }
 
 function Invoke-DashboardAgentEnsureRead {
@@ -1633,6 +1659,7 @@ $Global:ChildPids.Clear()
 $window.Add_Closing({ Stop-SupportToolsBackgroundRead -State $script:DashboardReadState; if ($script:DashboardSearchState) { Stop-SupportToolsBackgroundRead -State $script:DashboardSearchState }; if ($script:UpdateCheckState) { Stop-SupportToolsBackgroundRead -State $script:UpdateCheckState }; if ($script:UpdateCheckTimer) { $script:UpdateCheckTimer.Stop() }; if ($script:LockoutTimer) { $script:LockoutTimer.Stop() }; if ($script:DashboardUnlockState) { Stop-SupportToolsBackgroundRead -State $script:DashboardUnlockState }; if ($script:GraphInstallState) { Stop-SupportToolsBackgroundRead -State $script:GraphInstallState } })
 $window.Add_Closed({
 $Global:ChildPids.Clear()
+try { Clear-SupportToolsAdContextCache } catch { }
 if ($script:StandbyTimer) { $script:StandbyTimer.Stop() }
 if (Get-Command Stop-SupportToolsStandby -ErrorAction SilentlyContinue) { Stop-SupportToolsStandby }
 })

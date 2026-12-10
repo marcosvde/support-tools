@@ -84,6 +84,12 @@ function Wait-StandbyRequest {
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 Import-Module (Join-Path $Root 'Core\SupportTools.Distribution.psm1') -ErrorAction Stop
 Import-Module (Join-Path $Root 'Core\SupportTools.Version.psm1') -ErrorAction Stop
+# The tools search Active Directory right after opening: load the module now so the first search skips the ~0.4 s import.
+# Failure (no RSAT on this computer) is harmless: the tool then imports it itself and reports its own error.
+$adDriveBefore = $env:ADPS_LoadDefaultDrive
+try { $env:ADPS_LoadDefaultDrive = '0'; Import-Module ActiveDirectory -ErrorAction Stop } catch { }
+finally { if ($null -eq $adDriveBefore) { Remove-Item Env:ADPS_LoadDefaultDrive -ErrorAction SilentlyContinue } else { $env:ADPS_LoadDefaultDrive = $adDriveBefore } }
+Remove-Variable -Name adDriveBefore -ErrorAction SilentlyContinue
 # Parse one small window so the XAML reader and the control templates are compiled before the technician needs them.
 $null = [Windows.Markup.XamlReader]::Parse('<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><Grid><Button Content="x"/><TextBox/><ComboBox/><DataGrid/><TabControl/></Grid></Window>')
 
